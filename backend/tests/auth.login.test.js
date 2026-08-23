@@ -19,7 +19,7 @@ describe('POST /api/auth/login', () => {
     expect(res.body.user).toMatchObject({
       email: 'employee@demo.com',
       role: 'employee',
-      is_first_login: true,
+      is_first_login: false,
     });
     expect(res.body.user.password_hash).toBeUndefined();
     expect(JSON.stringify(res.body)).not.toMatch(/password_hash/);

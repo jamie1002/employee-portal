@@ -8,9 +8,9 @@ const repoRoot = path.join(__dirname, '..');
 export default defineConfig({
   testDir: __dirname,
   fullyParallel: false,
-  // 單一 worker 依檔名字母序循序執行：多個 spec 檔共用同一份種子帳號的可變狀態
-  // （如 is_first_login 一旦變為 false 便不會再變回 true），auth.spec.js 依賴自己
-  // 是第一個觸碰 employee 帳號的測試檔，跨檔並行執行會使執行順序不確定而互相干擾。
+  // 單一 worker 依檔名字母序循序執行：多個 spec 檔共用同一份展示資料庫（無隔離的
+  // 交易邊界），例如場地借用測試固定使用未來日期避免撞期，但仍以單一 worker 循序
+  // 執行降低跨檔互相干擾的風險，且各檔輸出（trace／截圖）也較容易對應閱讀。
   workers: 1,
   retries: 0,
   reporter: [['list']],

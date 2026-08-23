@@ -69,6 +69,11 @@ export async function findAll({ departmentId } = {}) {
   return res.rows;
 }
 
+export async function countByRole(role) {
+  const res = await query('SELECT COUNT(*) FROM users WHERE role = $1', [role]);
+  return Number(res.rows[0].count);
+}
+
 export async function findPublicById(id) {
   const res = await query(
     `SELECT ${PUBLIC_USER_COLUMNS} FROM users u LEFT JOIN departments d ON d.id = u.department_id WHERE u.id = $1`,

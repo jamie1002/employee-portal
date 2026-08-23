@@ -22,6 +22,10 @@ const envSchema = z.object({
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
   SMTP_FROM: z.string().optional(),
+  // 公開展示環境的共用資料庫會被所有訪客的操作互相影響，因此正式環境需要定期自動
+  // 重置，不能只靠 admin 手動點擊。採「連續閒置達此門檻（分鐘）才重置」而非固定時間
+  // 間隔，避免打斷正在使用中的訪客（見 jobs/demoAutoReset.js）。設為 0 可關閉。
+  DEMO_RESET_IDLE_MINUTES: z.coerce.number().int().nonnegative().default(15),
 });
 
 function loadEnv() {

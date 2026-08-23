@@ -176,7 +176,8 @@ describe('資料庫 Schema', () => {
       'employee@demo.com',
     ]);
     for (const u of users.rows) {
-      expect(u.is_first_login).toBe(true);
+      // 三組展示帳號固定為 is_first_login = false，讓一鍵代入按鈕能直接登入（見 SPEC.md §7）
+      expect(u.is_first_login).toBe(false);
       expect(u.password_hash).toMatch(/^\$2[aby]\$/);
     }
 

@@ -5,51 +5,12 @@ import { test, expect } from '@playwright/test';
 // 斷言全程無 500（見 design 決策 1：COALESCE 缺失或交易誤用最容易在此處產生 500 或靜默壞資料）。
 // 依賴 `npm run db:reset` 後的種子資料：employee（id 3）近 13 天的平日皆已有出勤紀錄。
 
-// 新建帳號皆為 is_first_login=true，一鍵代入登入會被導向 /change-password，本檔不測試該流程
-// （見 auth.spec.js），故在測試前先透過 API 直接完成一次改密碼以繞過導向。
-// is_first_login 一旦變為 false 便不會再變回 true，且 Playwright 對「本檔的 describe.serial
-// 區塊」與「本檔的獨立 test」各自視為一個生命週期、各跑一次 beforeAll/afterAll，
-// 故此處刻意不依賴 is_first_login 判斷，而是「先嘗試以暫時密碼登入，成功即代表前一個
-// 生命週期已完成繞過且尚未還原」，確保在同一次執行中被呼叫多次仍是幂等的。
-const TEMP_PASSWORD = 'TempPass456!';
-
-async function ensureTempPassword(request, email, seedPassword) {
-  const tempLogin = await request.post('/api/auth/login', { data: { email, password: TEMP_PASSWORD } });
-  if (tempLogin.ok()) return;
-
-  const seedLogin = await request.post('/api/auth/login', { data: { email, password: seedPassword } });
-  if (!seedLogin.ok()) {
-    throw new Error(`[ensureTempPassword] ${email} 無法以暫時密碼或種子密碼登入：${seedLogin.status()}`);
-  }
-  const { token } = await seedLogin.json();
-  const changeRes = await request.post('/api/auth/change-password', {
-    headers: { Authorization: `Bearer ${token}` },
-    data: { oldPassword: seedPassword, newPassword: TEMP_PASSWORD },
-  });
-  if (!changeRes.ok()) {
-    throw new Error(`[ensureTempPassword] ${email} 改密碼失敗：${changeRes.status()} ${await changeRes.text()}`);
-  }
-}
-
-async function restoreSeedPassword(request, email, seedPassword) {
-  const loginRes = await request.post('/api/auth/login', { data: { email, password: TEMP_PASSWORD } });
-  if (!loginRes.ok()) return;
-  const { token } = await loginRes.json();
-  await request.post('/api/auth/change-password', {
-    headers: { Authorization: `Bearer ${token}` },
-    data: { oldPassword: TEMP_PASSWORD, newPassword: seedPassword },
-  });
-}
-
-test.beforeAll(async ({ request }) => {
-  await ensureTempPassword(request, 'employee@demo.com', 'Employee123!');
-  await ensureTempPassword(request, 'manager@demo.com', 'Manager123!');
-});
-
-test.afterAll(async ({ request }) => {
-  await restoreSeedPassword(request, 'employee@demo.com', 'Employee123!');
-  await restoreSeedPassword(request, 'manager@demo.com', 'Manager123!');
-});
+// 三組展示帳號固定 is_first_login=false 且密碼不可變更（見 auth.service.js 的
+// DEMO_ACCOUNT_EMAILS 鎖定），因此不需要像過去那樣繞過首次登入導向，直接以種子密碼登入即可。
+const SEED_PASSWORDS = {
+  'employee@demo.com': 'Employee123!',
+  'manager@demo.com': 'Manager123!',
+};
 
 function lastBusinessDayBefore(date) {
   const d = new Date(date);
@@ -69,11 +30,10 @@ function formatDate(date) {
 
 const targetDate = formatDate(lastBusinessDayBefore(new Date()));
 
-// 帳號已在 beforeAll 改為 TEMP_PASSWORD，一鍵代入按鈕固定填入種子密碼，故一律採手動登入。
 async function loginAs(page, email) {
   await page.goto('/login');
   await page.getByLabel('電子郵件').fill(email);
-  await page.getByLabel('密碼', { exact: true }).fill(TEMP_PASSWORD);
+  await page.getByLabel('密碼', { exact: true }).fill(SEED_PASSWORDS[email]);
   await page.getByRole('button', { name: '登入' }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
 }

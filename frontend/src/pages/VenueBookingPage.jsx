@@ -81,31 +81,44 @@ export function VenueBookingPage() {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <h2 className="text-xl font-semibold text-text-primary">場地借用</h2>
-        <div>
-          <label htmlFor="bookingDate" className="mb-1 block text-xs text-text-muted">
-            日期
-          </label>
-          <input
-            id="bookingDate"
-            type="date"
-            value={date}
-            onChange={(event) => setDate(event.target.value)}
-            className="rounded-lg border border-border-subtle bg-surface-900 px-3 py-2 text-sm text-text-primary"
-          />
+        <div className="flex items-end gap-3">
+          <div>
+            <label htmlFor="bookingDate" className="mb-1 block text-xs text-text-muted">
+              日期
+            </label>
+            <input
+              id="bookingDate"
+              type="date"
+              value={date}
+              onChange={(event) => setDate(event.target.value)}
+              className="rounded-lg border border-border-subtle bg-surface-900 px-3 py-2 text-sm text-text-primary"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => handleSlotClick(rooms[0]?.id, '')}
+            disabled={rooms.length === 0}
+            className="rounded-lg bg-accent-500 px-4 py-2 text-sm font-medium text-surface-950 hover:bg-accent-600 disabled:opacity-50"
+          >
+            + 新增預約
+          </button>
         </div>
       </div>
 
       {isLoading ? (
         <div className="glass-panel rounded-xl p-8 text-center text-text-secondary">載入中...</div>
       ) : (
-        <BookingTimeline
-          date={date}
-          rooms={rooms}
-          bookings={bookings}
-          currentUserId={user.id}
-          onSlotClick={handleSlotClick}
-          onBlockClick={handleBlockClick}
-        />
+        <>
+          <p className="text-xs text-text-muted">提示：也可以直接點擊下方時間軸的空白處，快速選擇場地與時段。</p>
+          <BookingTimeline
+            date={date}
+            rooms={rooms}
+            bookings={bookings}
+            currentUserId={user.id}
+            onSlotClick={handleSlotClick}
+            onBlockClick={handleBlockClick}
+          />
+        </>
       )}
 
       {formState && (

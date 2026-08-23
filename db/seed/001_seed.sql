@@ -34,10 +34,13 @@ INSERT INTO departments (id, name) VALUES
 -- ------------------------------------------------------------------------
 -- 使用者（密碼雜湊由 __ADMIN_HASH__ / __MANAGER_HASH__ / __EMPLOYEE_HASH__ 佔位，seed.js 會替換）
 -- ------------------------------------------------------------------------
+-- 三組展示帳號固定為 is_first_login = false：帳密須與 README 公告的值一致、
+-- 任何訪客都能直接登入不被導向改密碼頁，改密碼流程改由「建立新員工帳號」體驗
+-- （見 backend/src/services/auth.service.js 的 DEMO_ACCOUNT_EMAILS 鎖定，密碼亦不可經 API 變更）。
 INSERT INTO users (id, name, email, password_hash, role, department_id, is_first_login) VALUES
-  (1, '系統管理者', 'admin@demo.com',    '__ADMIN_HASH__',    'admin',    NULL, true),
-  (2, '部門主管',   'manager@demo.com',  '__MANAGER_HASH__',  'manager',  1,    true),
-  (3, '一般員工',   'employee@demo.com', '__EMPLOYEE_HASH__', 'employee', 1,    true);
+  (1, '系統管理者', 'admin@demo.com',    '__ADMIN_HASH__',    'admin',    NULL, false),
+  (2, '部門主管',   'manager@demo.com',  '__MANAGER_HASH__',  'manager',  1,    false),
+  (3, '一般員工',   'employee@demo.com', '__EMPLOYEE_HASH__', 'employee', 1,    false);
 
 -- 回填資訊部的主管
 UPDATE departments SET manager_id = 2 WHERE id = 1;

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { changePassword as changePasswordApi } from '../api/auth.api.js';
 import { useAuth } from '../context/AuthContext.jsx';
 
@@ -9,13 +9,14 @@ const PASSWORD_RULE_MESSAGE = '新密碼至少需 8 碼，且需同時包含英�
 const DEFAULT_ERROR_MESSAGE = '修改密碼失敗，請稍後再試';
 
 export function ChangePasswordPage() {
-  const [oldPassword, setOldPassword] = useState('');
+  const location = useLocation();
+  const [oldPassword, setOldPassword] = useState(location.state?.prefillOldPassword ?? '');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const isSubmittingRef = useRef(false);
-  const { refreshUser } = useAuth();
+  const { refreshUser, logout } = useAuth();
   const navigate = useNavigate();
 
   async function handleSubmit(event) {
@@ -109,6 +110,15 @@ export function ChangePasswordPage() {
             {isSubmitting ? '送出中...' : '確認修改'}
           </button>
         </form>
+
+        <button
+          type="button"
+          onClick={logout}
+          disabled={isSubmitting}
+          className="mt-4 w-full text-center text-sm text-text-muted hover:text-text-secondary disabled:opacity-50"
+        >
+          不想修改密碼？登出並換其他帳號
+        </button>
       </div>
     </div>
   );

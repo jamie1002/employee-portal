@@ -29,7 +29,13 @@ export function LoginPage() {
     setIsSubmitting(true);
     try {
       const loggedInUser = await login(loginEmail, loginPassword);
-      navigate(loggedInUser.is_first_login ? '/change-password' : '/dashboard', { replace: true });
+      if (loggedInUser.is_first_login) {
+        // 剛才登入成功用的密碼必然就是「舊密碼」，直接帶入改密碼頁，
+        // 訪客（尤其透過一鍵代入按鈕進來的）不必回頭查文件才知道要填什麼。
+        navigate('/change-password', { replace: true, state: { prefillOldPassword: loginPassword } });
+      } else {
+        navigate('/dashboard', { replace: true });
+      }
     } catch (err) {
       setError(err.response?.data?.error?.message || DEFAULT_ERROR_MESSAGE);
     } finally {
@@ -100,7 +106,9 @@ export function LoginPage() {
         </form>
 
         <div className="mt-6 space-y-2 border-t border-border-subtle pt-4">
-          <p className="mb-2 text-xs text-text-muted">一鍵代入測試帳號</p>
+          <p className="mb-2 text-xs text-text-muted">
+            一鍵代入測試帳號（展示環境資料為所有訪客共用，會定期自動重置）
+          </p>
           {DEMO_ACCOUNTS.map((account) => (
             <button
               key={account.email}

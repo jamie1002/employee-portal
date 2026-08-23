@@ -6,6 +6,10 @@ import { findByEmail, findById, updatePassword } from '../repositories/user.repo
 // 帳號不存在與密碼錯誤回傳完全相同的訊息與狀態碼，避免使用者列舉（見 design 決策 4）。
 const INVALID_CREDENTIALS_MESSAGE = '電子郵件或密碼錯誤';
 
+// 三組展示帳號的帳密須永遠與 README 公告的值一致，任何訪客都能直接登入。
+// 僅在前端擋掉還不夠（有人可能直接呼叫 API），故在服務層一併鎖死，不論呼叫來源。
+const DEMO_ACCOUNT_EMAILS = new Set(['admin@demo.com', 'manager@demo.com', 'employee@demo.com']);
+
 function toPublicUser(user) {
   return {
     id: user.id,
@@ -49,6 +53,10 @@ export async function changePassword(userId, { oldPassword, newPassword }) {
   const user = await findById(userId);
   if (!user) {
     throw new AppError(401, '使用者不存在', 'USER_NOT_FOUND');
+  }
+
+  if (DEMO_ACCOUNT_EMAILS.has(user.email.toLowerCase())) {
+    throw new AppError(403, '展示帳號密碼固定不可變更，請建立新員工帳號體驗此功能', 'DEMO_ACCOUNT_PASSWORD_LOCKED');
   }
 
   const isMatch = await comparePassword(oldPassword, user.password_hash);

@@ -64,24 +64,27 @@ describe('展示資料重置（SPEC §7.3）', () => {
     expect(Number(check.rows[0].count)).toBe(0);
   });
 
-  it('重置後三組展示帳號的 is_first_login 皆為 true，且可用預設密碼登入', async () => {
-    // 先讓展示帳號脫離首次登入狀態，確認重置後會被復原
-    await request(app)
+  it('展示帳號密碼固定不可變更（403），重置後 is_first_login 皆為 false 且可用預設密碼登入', async () => {
+    // 三組展示帳號的帳密須與 README 公告的值一致，不論重置與否都不能被改掉
+    // （見 auth.service.js 的 DEMO_ACCOUNT_EMAILS 鎖定）。
+    const blockedRes = await request(app)
       .post('/api/auth/change-password')
       .set('Authorization', `Bearer ${employeeToken}`)
       .send({ oldPassword: 'Employee123!', newPassword: 'Changed123!' });
+    expect(blockedRes.status).toBe(403);
 
     await request(app).post('/api/demo/reset').set('Authorization', `Bearer ${adminToken}`);
 
     const check = await testPool.query(
       "SELECT email, is_first_login FROM users WHERE email IN ('admin@demo.com', 'manager@demo.com', 'employee@demo.com')"
     );
-    expect(check.rows.every((row) => row.is_first_login === true)).toBe(true);
+    expect(check.rows.every((row) => row.is_first_login === false)).toBe(true);
 
     const loginRes = await request(app)
       .post('/api/auth/login')
       .send({ email: 'employee@demo.com', password: 'Employee123!' });
     expect(loginRes.status).toBe(200);
+    expect(loginRes.body.user.is_first_login).toBe(false);
   });
 
   it('各表筆數符合種子定義', async () => {

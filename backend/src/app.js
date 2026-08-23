@@ -15,6 +15,7 @@ import { userRouter } from './routes/user.routes.js';
 import { departmentRouter } from './routes/department.routes.js';
 import { demoRouter } from './routes/demo.routes.js';
 import { errorHandler } from './middleware/errorHandler.js';
+import { markActivity } from './jobs/demoAutoReset.js';
 
 const allowedOrigins = (env.CORS_ORIGINS || 'http://localhost:5173')
   .split(',')
@@ -31,6 +32,15 @@ app.use(
   })
 );
 app.use(express.json());
+
+// 排除 /api/health：雲端平台（Render）本身會定期打健康檢查，若計入活動時間，
+// 展示資料的閒置重置永遠不會觸發（見 jobs/demoAutoReset.js）。
+app.use((req, res, next) => {
+  if (req.path !== '/api/health') {
+    markActivity();
+  }
+  next();
+});
 
 app.use('/api', healthRouter);
 app.use('/api', authRouter);

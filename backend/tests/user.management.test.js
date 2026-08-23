@@ -107,6 +107,34 @@ describe('員工與部門管理', () => {
 
       expect(res.status).toBe(409);
     });
+
+    it('系統僅剩一位 admin 時，把自己的角色改掉 → 400，角色未變更（避免零管理者死局）', async () => {
+      const res = await request(app)
+        .put('/api/users/1')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ name: '系統管理者', email: 'admin@demo.com', role: 'employee', department_id: null });
+
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('LAST_ADMIN_PROTECTED');
+
+      const check = await testPool.query('SELECT role FROM users WHERE id = 1');
+      expect(check.rows[0].role).toBe('admin');
+    });
+
+    it('系統有兩位 admin 時，其中一位可被改為 employee → 200', async () => {
+      await request(app)
+        .put('/api/users/2')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ name: '部門主管', email: 'manager@demo.com', role: 'admin', department_id: 1 });
+
+      const res = await request(app)
+        .put('/api/users/1')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ name: '系統管理者', email: 'admin@demo.com', role: 'employee', department_id: null });
+
+      expect(res.status).toBe(200);
+      expect(res.body.user.role).toBe('employee');
+    });
   });
 
   describe('DELETE /api/users/:id', () => {

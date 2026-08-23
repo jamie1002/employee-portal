@@ -30,6 +30,18 @@ export function calculateWorkHours(punchInTime, punchOutTime) {
   return Math.round((diffMs / 3_600_000) * 100) / 100;
 }
 
+// getToday／punchIn／punchOut 三者回應的出勤物件形狀必須一致（皆含 has_punched_in／
+// has_punched_out），前端 PunchPanel 直接拿任一個 API 的回應更新畫面狀態來決定按鈕
+// 是否可按；若打卡動作的回應少了這兩個欄位，畫面會誤判成「還沒打卡」而讓按鈕維持
+// 可點擊，使用者能連續點兩次上班打卡（第二次才被後端擋下回 409）。
+function withPunchFlags(record) {
+  return {
+    ...record,
+    has_punched_in: Boolean(record.punch_in_time),
+    has_punched_out: Boolean(record.punch_out_time),
+  };
+}
+
 export async function punchIn(userId) {
   const punchDate = getBusinessDate();
   const existing = await attendanceRepository.findByUserAndDate(userId, punchDate);
@@ -41,13 +53,14 @@ export async function punchIn(userId) {
   const punchInTime = new Date();
   const status = judgeStatus(punchInTime, settings, env.APP_TIMEZONE);
 
-  return attendanceRepository.upsertAttendance({
+  const record = await attendanceRepository.upsertAttendance({
     userId,
     punchDate,
     punchInTime,
     punchOutTime: existing?.punch_out_time ?? null,
     status,
   });
+  return withPunchFlags(record);
 }
 
 export async function punchOut(userId) {
@@ -60,13 +73,14 @@ export async function punchOut(userId) {
     throw new AppError(409, '今日已完成下班打卡', 'ALREADY_PUNCHED_OUT');
   }
 
-  return attendanceRepository.upsertAttendance({
+  const record = await attendanceRepository.upsertAttendance({
     userId,
     punchDate,
     punchInTime: existing.punch_in_time,
     punchOutTime: new Date(),
     status: existing.status,
   });
+  return withPunchFlags(record);
 }
 
 export async function getToday(userId) {
@@ -85,11 +99,7 @@ export async function getToday(userId) {
     };
   }
 
-  return {
-    ...record,
-    has_punched_in: Boolean(record.punch_in_time),
-    has_punched_out: Boolean(record.punch_out_time),
-  };
+  return withPunchFlags(record);
 }
 
 export async function getMyRecords(userId, { startDate, endDate, page = 1, pageSize = 20 } = {}) {

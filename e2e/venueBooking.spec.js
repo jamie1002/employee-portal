@@ -2,48 +2,13 @@ import { test, expect } from '@playwright/test';
 
 // 對應 SPEC.md §9.2 驗收情境 3：場地預約。全程攔截所有 /api 回應，斷言無 500
 // （見 design 決策 1：雙層防護中任一層誤用都最容易在此處產生 500）。
-const TEMP_PASSWORD = 'TempPass456!';
 
-async function ensureTempPassword(request, email, seedPassword) {
-  const tempLogin = await request.post('/api/auth/login', { data: { email, password: TEMP_PASSWORD } });
-  if (tempLogin.ok()) return;
-
-  const seedLogin = await request.post('/api/auth/login', { data: { email, password: seedPassword } });
-  if (!seedLogin.ok()) {
-    throw new Error(`[ensureTempPassword] ${email} 無法以暫時密碼或種子密碼登入：${seedLogin.status()}`);
-  }
-  const { token } = await seedLogin.json();
-  const changeRes = await request.post('/api/auth/change-password', {
-    headers: { Authorization: `Bearer ${token}` },
-    data: { oldPassword: seedPassword, newPassword: TEMP_PASSWORD },
-  });
-  if (!changeRes.ok()) {
-    throw new Error(`[ensureTempPassword] ${email} 改密碼失敗：${changeRes.status()} ${await changeRes.text()}`);
-  }
-}
-
-async function restoreSeedPassword(request, email, seedPassword) {
-  const loginRes = await request.post('/api/auth/login', { data: { email, password: TEMP_PASSWORD } });
-  if (!loginRes.ok()) return;
-  const { token } = await loginRes.json();
-  await request.post('/api/auth/change-password', {
-    headers: { Authorization: `Bearer ${token}` },
-    data: { oldPassword: TEMP_PASSWORD, newPassword: seedPassword },
-  });
-}
-
-test.beforeAll(async ({ request }) => {
-  await ensureTempPassword(request, 'employee@demo.com', 'Employee123!');
-});
-
-test.afterAll(async ({ request }) => {
-  await restoreSeedPassword(request, 'employee@demo.com', 'Employee123!');
-});
-
-async function loginAs(page, email) {
+// 展示帳號固定 is_first_login=false 且密碼不可變更（見 auth.service.js 的
+// DEMO_ACCOUNT_EMAILS 鎖定），直接以種子密碼登入即可，不需要繞過首次登入導向。
+async function loginAs(page, email, password) {
   await page.goto('/login');
   await page.getByLabel('電子郵件').fill(email);
-  await page.getByLabel('密碼', { exact: true }).fill(TEMP_PASSWORD);
+  await page.getByLabel('密碼', { exact: true }).fill(password);
   await page.getByRole('button', { name: '登入' }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
 }
@@ -66,7 +31,7 @@ test('場地借用：建立、衝突提示、首尾相接放行、取消後重�
     }
   });
 
-  await loginAs(page, 'employee@demo.com');
+  await loginAs(page, 'employee@demo.com', 'Employee123!');
 
   await page.goto('/venue');
   await page.getByLabel('日期').fill(BOOKING_DATE);

@@ -57,8 +57,26 @@ export async function createUser({ name, email, role, department_id, password })
   return user;
 }
 
+/**
+ * 若目標使用者目前是 admin、且變更後不再是 admin，須先確認系統還有其他 admin，
+ * 否則會出現「零管理者」的死局——連 admin-only 的重置展示資料或改回角色都做不到
+ * （見 SPEC.md §3 RBAC 矩陣，管理者相關功能一律限定 admin 才能操作）。
+ */
+async function assertNotLastAdmin(userId, newRole) {
+  if (newRole === 'admin') return;
+
+  const existing = await userRepository.findPublicById(userId);
+  if (existing?.role !== 'admin') return;
+
+  const adminCount = await userRepository.countByRole('admin');
+  if (adminCount <= 1) {
+    throw new AppError(400, '系統至少須保留一位系統管理者，無法變更最後一位管理者的角色', 'LAST_ADMIN_PROTECTED');
+  }
+}
+
 export async function updateUser(id, { name, email, role, department_id }) {
   await assertDepartmentExists(department_id);
+  await assertNotLastAdmin(id, role);
 
   let updated;
   try {
