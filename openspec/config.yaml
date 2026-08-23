@@ -1,0 +1,85 @@
+schema: spec-driven
+
+context: |
+  # Employee Portal — 企業員工管理與出勤系統
+
+  完整需求規格見專案根目錄 `SPEC.md`（v1.1）。實作計畫見 `docs/IMPLEMENTATION_PLAN.md`。
+
+  ## 語言
+  所有文件、程式碼註解、commit message、以及程式輸出的訊息（log / API 錯誤訊息）
+  一律使用**繁體中文（台灣用語）**。技術專有名詞保留英文。嚴禁簡體中文。
+
+  ## 技術棧（版本已鎖定，不得自行升級或降級）
+  - 後端：Node.js 24 + express@5.2.1 + pg@8.23.0 + bcryptjs@3.0.3 + jsonwebtoken@9.0.3
+          + zod@4.4.3 + cors@2.8.6 + helmet@8.3.0 + nodemailer@9.0.5 + dotenv@17.4.2 + pino@10.3.1
+  - 前端：react@19.2.8 + react-router-dom@7.18.2 + vite@8.2.2 + tailwindcss@4.3.3
+          + @tailwindcss/vite@4.3.3 + lucide-react@1.33.0 + axios + date-fns@4.4.0
+  - 資料庫：PostgreSQL 16（本機 Docker / 正式環境 Neon.tech）
+  - 測試：vitest@4.1.11 + supertest@7.2.2 + @testing-library/react@16.3.2 + @playwright/test@1.62.1
+
+  ## 三個致命的版本陷阱（違反會浪費大量時間）
+  1. **用 bcryptjs，不要用 bcrypt**。bcrypt@6 是原生 C++ 模組，Node 24 / Windows / Alpine
+     三種環境都可能因缺 prebuilt binary 退回 node-gyp 編譯而失敗。bcryptjs 是純 JS、API 相容。
+  2. **Tailwind v4 是 CSS-first**：沒有 tailwind.config.js。用 @tailwindcss/vite plugin，
+     CSS 內寫 `@import "tailwindcss";` 與 `@theme { --color-*: ... }`。
+     任何 v3 的 config 寫法都會靜默失效（不報錯、樣式不生效）。
+  3. **Express 5**：async handler 拋錯會自動進 error middleware（不需 express-async-errors）；
+     路由萬用字元 `'*'` 必須寫成 `'/*splat'`。
+
+  ## 專案結構（npm workspaces monorepo）
+  ```
+  backend/   frontend/   db/{migrations,seed}/   e2e/   docs/   openspec/
+  docker-compose.yml     package.json（root，統一指令入口）
+  ```
+
+  ## 後端分層慣例
+  routes/ （路由與 zod 驗證） → controllers/ （HTTP 層，只負責取參數與回應）
+  → services/ （商業邏輯與交易邊界） → repositories/ 或直接 pg query（SQL）
+  - 所有 SQL 一律使用參數化查詢 `$1, $2`，嚴禁字串拼接（SQL injection）。
+  - 錯誤統一由 `AppError(statusCode, message, code)` 拋出，交由 errorHandler middleware 轉譯。
+  - PostgreSQL 錯誤碼須明確轉譯：`23505`（unique 違反）→ 409、`23P01`（exclusion 違反）→ 409、
+    `23503`（foreign key）→ 400。**任何預期內的衝突都不得外洩成 500**。
+
+  ## 時區規範（最容易出錯的地方）
+  - 存 UTC（TIMESTAMPTZ）、算用台北、顯示用台北。
+  - `attendances.punch_date` 必須以 `(now() AT TIME ZONE 'Asia/Taipei')::date` 推導，
+    不可用 UTC 日期 —— 否則台灣早上 8 點的打卡會記到前一天，並沿著
+    UNIQUE(user_id, punch_date) 污染補打卡 UPSERT 的目標列。
+  - 時區字串集中於環境變數 `APP_TIMEZONE`（預設 Asia/Taipei），禁止散落硬編碼。
+
+  ## 認證
+  JWT + Bearer Token（`Authorization: Bearer <token>`，前端存 localStorage）。
+  不使用 HTTP-only Cookie —— 理由見 SPEC.md §2.4。
+
+  ## 測試規範
+  - 後端整合測試打**真實 Postgres**（測試容器 port 5433，DB 名 employee_portal_test），
+    **禁止 mock 資料庫**：本專案風險集中在 SQL 行為本身（UNIQUE 衝突、UPSERT 覆蓋語意、
+    排除約束、時區轉換），mock 掉等於把要測的東西測掉了。
+  - 每個測試檔 beforeEach 執行 `TRUNCATE ... RESTART IDENTITY CASCADE` + 重跑 seed，
+    確保測試可任意順序執行。
+  - 每個 change 的 tasks 必須包含對應測試，且測試全綠才算完成。
+
+  ## 統一指令入口（root package.json）
+  npm run dev / db:migrate / db:seed / db:reset / test / test:backend / test:frontend / test:e2e / lint
+
+rules:
+  proposal:
+    - 以繁體中文撰寫
+    - Why 段落必須連結回 SPEC.md 的對應章節編號
+    - Impact 段落必須列出實際會新增或修改的檔案路徑
+  specs:
+    - 以繁體中文撰寫 requirement 與 scenario 名稱及內容
+    - 每個 Requirement 的內文**必須包含字面的 `SHALL` 或 `MUST`**（驗證器強制檢查，中文「必須」不算）。
+      建議句式：「系統 SHALL 提供 ...」、「後端 SHALL 於 ... 時回應 409」
+    - 每個 Requirement 至少一個 Scenario；牽涉錯誤處理者必須同時有成功與失敗的 Scenario
+    - Scenario 中若涉及 HTTP 回應，必須明確寫出狀態碼
+    - 邊界條件（時間邊界、區間重疊、權限交界）必須獨立成 Scenario，不可與正常路徑合併
+  design:
+    - 以繁體中文撰寫
+    - Decisions 段落每一項都必須寫出「為何不選另一個方案」
+    - 涉及並行、時區、SQL 語意的決策必須說明失敗情境（不只說怎麼做，要說不這樣做會壞在哪）
+  tasks:
+    - 以繁體中文撰寫
+    - 每個任務必須小到能在單次操作內完成，並可獨立驗證
+    - 每個功能任務群組後面必須緊跟對應的測試任務群組
+    - 最後一個任務群組固定為「驗收」，列出可直接複製執行的驗證指令
