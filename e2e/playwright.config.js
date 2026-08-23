@@ -8,6 +8,10 @@ const repoRoot = path.join(__dirname, '..');
 export default defineConfig({
   testDir: __dirname,
   fullyParallel: false,
+  // 單一 worker 依檔名字母序循序執行：多個 spec 檔共用同一份種子帳號的可變狀態
+  // （如 is_first_login 一旦變為 false 便不會再變回 true），auth.spec.js 依賴自己
+  // 是第一個觸碰 employee 帳號的測試檔，跨檔並行執行會使執行順序不確定而互相干擾。
+  workers: 1,
   retries: 0,
   reporter: [['list']],
   use: {

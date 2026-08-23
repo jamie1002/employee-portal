@@ -6,8 +6,13 @@ const ATTENDANCE_COLUMNS = `
   punch_in_time, punch_out_time, status, work_hours, created_at, updated_at
 `;
 
-export async function findByUserAndDate(userId, punchDate) {
-  const res = await query(
+function run(client, text, params) {
+  return client ? client.query(text, params) : query(text, params);
+}
+
+export async function findByUserAndDate(userId, punchDate, { client } = {}) {
+  const res = await run(
+    client,
     `SELECT ${ATTENDANCE_COLUMNS} FROM attendances WHERE user_id = $1 AND punch_date = $2`,
     [userId, punchDate]
   );
@@ -91,36 +96,67 @@ export async function findAll({ userId, departmentId } = {}) {
 }
 
 /**
- * 單一入口負責寫入出勤紀錄並一併計算 work_hours（見 design 決策 7），
- * requests-workflow 的補打卡核准將複用此函式。
+ * 單一入口負責寫入出勤紀錄（見 design 決策 7），requests-workflow 的補打卡核准複用此函式。
  *
- * 內部先查詢再依有無既有列決定 INSERT 或 UPDATE：punchIn 在無既有列時呼叫，
- * 若兩個並行請求同時通過各自的查詢，第二個 INSERT 會撞上 UNIQUE(user_id, punch_date)
- * 拋出 23505，由 errorHandler 轉譯為 409（見 design 決策 4，第二道防線）。
+ * 兩種行為由 `merge` 切換，刻意不共用同一段 SQL：
+ *
+ * - `merge: false`（預設，punchIn/punchOut 使用）：先查詢再依有無既有列決定 INSERT 或
+ *   UPDATE，並由本函式內部以 calculateWorkHours() 計算 work_hours。若兩個並行請求同時
+ *   通過各自的查詢，第二個 INSERT 會撞上 UNIQUE(user_id, punch_date) 拋出 23505，由
+ *   errorHandler 轉譯為 409（見 design 決策 4，第二道防線）——這是刻意保留的行為：重複
+ *   打卡必須被拒絕，不能被靜默覆蓋。
+ * - `merge: true`（補打卡核准使用）：以 `INSERT ... ON CONFLICT DO UPDATE` 一次完成，
+ *   時間欄位用 COALESCE(EXCLUDED.x, attendances.x) 保留未指定的既有值，`status` 與
+ *   `work_hours` 由呼叫端已重算完成的值無條件覆蓋（不可 COALESCE，見 design 決策 1）。
+ *   若沿用 merge:false 的邏輯，同一使用者同一天的第二次核准會因唯一約束衝突而 500 或
+ *   （若改用 ON CONFLICT）靜默覆蓋掉打卡自己的防重複語意，兩者不可共用同一段 SQL。
  */
-export async function upsertAttendance({ userId, punchDate, punchInTime, punchOutTime, status }) {
-  const workHours = calculateWorkHours(punchInTime, punchOutTime);
-  const existing = await query(
+export async function upsertAttendance(
+  { userId, punchDate, punchInTime, punchOutTime, status, workHours, merge = false },
+  { client } = {}
+) {
+  if (merge) {
+    const res = await run(
+      client,
+      `INSERT INTO attendances (user_id, punch_date, punch_in_time, punch_out_time, status, work_hours)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (user_id, punch_date) DO UPDATE SET
+         punch_in_time  = COALESCE(EXCLUDED.punch_in_time,  attendances.punch_in_time),
+         punch_out_time = COALESCE(EXCLUDED.punch_out_time, attendances.punch_out_time),
+         status         = EXCLUDED.status,
+         work_hours     = EXCLUDED.work_hours,
+         updated_at     = now()
+       RETURNING ${ATTENDANCE_COLUMNS}`,
+      [userId, punchDate, punchInTime, punchOutTime, status, workHours]
+    );
+    return res.rows[0];
+  }
+
+  const computedWorkHours = calculateWorkHours(punchInTime, punchOutTime);
+  const existing = await run(
+    client,
     `SELECT id FROM attendances WHERE user_id = $1 AND punch_date = $2`,
     [userId, punchDate]
   );
 
   if (existing.rows[0]) {
-    const res = await query(
+    const res = await run(
+      client,
       `UPDATE attendances
        SET punch_in_time = $1, punch_out_time = $2, status = $3, work_hours = $4, updated_at = now()
        WHERE id = $5
        RETURNING ${ATTENDANCE_COLUMNS}`,
-      [punchInTime, punchOutTime, status, workHours, existing.rows[0].id]
+      [punchInTime, punchOutTime, status, computedWorkHours, existing.rows[0].id]
     );
     return res.rows[0];
   }
 
-  const res = await query(
+  const res = await run(
+    client,
     `INSERT INTO attendances (user_id, punch_date, punch_in_time, punch_out_time, status, work_hours)
      VALUES ($1, $2, $3, $4, $5, $6)
      RETURNING ${ATTENDANCE_COLUMNS}`,
-    [userId, punchDate, punchInTime, punchOutTime, status, workHours]
+    [userId, punchDate, punchInTime, punchOutTime, status, computedWorkHours]
   );
   return res.rows[0];
 }

@@ -1,12 +1,18 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { ProtectedRoute } from './components/ProtectedRoute.jsx';
 import { AppShell } from './components/AppShell.jsx';
+import { RoleGate } from './components/RoleGate.jsx';
 import { LoginPage } from './pages/LoginPage.jsx';
 import { ChangePasswordPage } from './pages/ChangePasswordPage.jsx';
 import { DashboardPage } from './pages/DashboardPage.jsx';
 import { AttendancePage } from './pages/AttendancePage.jsx';
 import { CompanyAttendancePage } from './pages/admin/CompanyAttendancePage.jsx';
 import { SettingsPage } from './pages/admin/SettingsPage.jsx';
+import { MyRequestsPage } from './pages/requests/MyRequestsPage.jsx';
+import { PunchRequestPage } from './pages/requests/PunchRequestPage.jsx';
+import { LeaveRequestPage } from './pages/requests/LeaveRequestPage.jsx';
+import { OvertimeRequestPage } from './pages/requests/OvertimeRequestPage.jsx';
+import { ReviewCenterPage } from './pages/review/ReviewCenterPage.jsx';
 
 export function AppRoutes() {
   return (
@@ -19,6 +25,18 @@ export function AppRoutes() {
         <Route element={<AppShell />}>
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/attendance" element={<AttendancePage />} />
+          <Route path="/requests" element={<MyRequestsPage />} />
+          <Route path="/requests/punch/new" element={<PunchRequestPage />} />
+          <Route path="/requests/leave/new" element={<LeaveRequestPage />} />
+          <Route path="/requests/overtime/new" element={<OvertimeRequestPage />} />
+          <Route
+            path="/approvals"
+            element={
+              <RoleGate roles={['admin', 'manager']}>
+                <ReviewCenterPage />
+              </RoleGate>
+            }
+          />
           <Route path="/admin/attendance" element={<CompanyAttendancePage />} />
           <Route path="/admin/settings" element={<SettingsPage />} />
         </Route>

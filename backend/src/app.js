@@ -6,6 +6,9 @@ import { healthRouter } from './routes/health.routes.js';
 import { authRouter } from './routes/auth.routes.js';
 import { attendanceRouter } from './routes/attendance.routes.js';
 import { settingsRouter } from './routes/settings.routes.js';
+import { punchRequestRouter } from './routes/punchRequest.routes.js';
+import { leaveRequestRouter } from './routes/leaveRequest.routes.js';
+import { overtimeRequestRouter } from './routes/overtimeRequest.routes.js';
 import { errorHandler } from './middleware/errorHandler.js';
 
 const allowedOrigins = (env.CORS_ORIGINS || 'http://localhost:5173')
@@ -28,5 +31,8 @@ app.use('/api', healthRouter);
 app.use('/api', authRouter);
 app.use('/api', attendanceRouter);
 app.use('/api', settingsRouter);
+app.use('/api', punchRequestRouter);
+app.use('/api', leaveRequestRouter);
+app.use('/api', overtimeRequestRouter);
 
 app.use(errorHandler);

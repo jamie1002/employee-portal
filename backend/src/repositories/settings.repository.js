@@ -2,9 +2,11 @@ import { query } from '../config/db.js';
 
 /**
  * system_settings 恆為單列（id 固定為 1，見 db/migrations/001_init.sql 的 CHECK 約束）。
+ * 支援傳入 client，供補打卡核准交易內讀取表定工時時使用同一連線。
  */
-export async function getSettings() {
-  const res = await query(
+export async function getSettings({ client } = {}) {
+  const executor = client ?? { query };
+  const res = await executor.query(
     `SELECT id, work_start_time, work_end_time, grace_period_minutes, updated_at
      FROM system_settings WHERE id = 1`
   );
