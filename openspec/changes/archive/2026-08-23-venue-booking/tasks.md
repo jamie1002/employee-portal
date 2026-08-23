@@ -115,4 +115,4 @@
 - [x] 12.4 `npm run test:frontend` → 全綠
 - [x] 12.5 `npm run test:e2e` → 全綠
 - [x] 12.6 手動確認：時間軸色塊位置與實際時段相符，衝突提示含預約人姓名
-- [ ] 12.7 以 git 提交本 change 的所有變更
+- [x] 12.7 以 git 提交本 change 的所有變更
