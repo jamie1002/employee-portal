@@ -1,0 +1,340 @@
+import { useEffect, useRef, useState } from 'react';
+import { getUsers, createUser, updateUser, deleteUser, getDepartments } from '../../api/users.api.js';
+import { RoleGate } from '../../components/RoleGate.jsx';
+
+const ROLE_LABEL = { admin: '系統管理者', manager: '部門主管', employee: '一般員工' };
+const ROLES = ['admin', 'manager', 'employee'];
+const DEFAULT_ERROR_MESSAGE = '操作失敗，請稍後再試';
+
+const EMPTY_CREATE_FORM = { name: '', email: '', role: 'employee', department_id: '', password: '' };
+
+function CreateUserForm({ departments, onCreated }) {
+  const [form, setForm] = useState(EMPTY_CREATE_FORM);
+  const [error, setError] = useState(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const isSubmittingRef = useRef(false);
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    if (isSubmittingRef.current) return;
+
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
+    setError(null);
+    try {
+      const { user } = await createUser({
+        ...form,
+        department_id: form.department_id ? Number(form.department_id) : null,
+      });
+      setForm(EMPTY_CREATE_FORM);
+      onCreated(user);
+    } catch (err) {
+      setError(err.response?.data?.error?.message || DEFAULT_ERROR_MESSAGE);
+    } finally {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="glass-panel grid gap-3 rounded-xl p-4 sm:grid-cols-2 lg:grid-cols-5">
+      <input
+        placeholder="姓名"
+        value={form.name}
+        onChange={(e) => setForm({ ...form, name: e.target.value })}
+        disabled={isSubmitting}
+        required
+        className="rounded-lg border border-border-subtle bg-surface-900 px-3 py-2 text-sm text-text-primary disabled:opacity-50"
+      />
+      <input
+        placeholder="電子郵件"
+        type="email"
+        value={form.email}
+        onChange={(e) => setForm({ ...form, email: e.target.value })}
+        disabled={isSubmitting}
+        required
+        className="rounded-lg border border-border-subtle bg-surface-900 px-3 py-2 text-sm text-text-primary disabled:opacity-50"
+      />
+      <select
+        value={form.role}
+        onChange={(e) => setForm({ ...form, role: e.target.value })}
+        disabled={isSubmitting}
+        className="rounded-lg border border-border-subtle bg-surface-900 px-3 py-2 text-sm text-text-primary disabled:opacity-50"
+      >
+        {ROLES.map((role) => (
+          <option key={role} value={role}>
+            {ROLE_LABEL[role]}
+          </option>
+        ))}
+      </select>
+      <select
+        value={form.department_id}
+        onChange={(e) => setForm({ ...form, department_id: e.target.value })}
+        disabled={isSubmitting}
+        className="rounded-lg border border-border-subtle bg-surface-900 px-3 py-2 text-sm text-text-primary disabled:opacity-50"
+      >
+        <option value="">未指定部門</option>
+        {departments.map((dept) => (
+          <option key={dept.id} value={dept.id}>
+            {dept.name}
+          </option>
+        ))}
+      </select>
+      <input
+        placeholder="初始密碼（至少 8 碼）"
+        type="text"
+        value={form.password}
+        onChange={(e) => setForm({ ...form, password: e.target.value })}
+        disabled={isSubmitting}
+        required
+        minLength={8}
+        className="rounded-lg border border-border-subtle bg-surface-900 px-3 py-2 text-sm text-text-primary disabled:opacity-50"
+      />
+
+      {error && <p className="text-sm text-status-danger sm:col-span-2 lg:col-span-5">{error}</p>}
+
+      <button
+        type="submit"
+        disabled={isSubmitting}
+        className="rounded-lg bg-accent-500 px-4 py-2 text-sm font-medium text-surface-950 hover:bg-accent-600 disabled:opacity-50 sm:col-span-2 lg:col-span-5"
+      >
+        {isSubmitting ? '建立中...' : '建立員工帳號'}
+      </button>
+    </form>
+  );
+}
+
+function UserRow({ user, departments, onUpdated, onDeleted }) {
+  const [isEditing, setIsEditing] = useState(false);
+  const [form, setForm] = useState({
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    department_id: user.department_id ?? '',
+  });
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [error, setError] = useState(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  async function handleSave() {
+    setIsSubmitting(true);
+    setError(null);
+    try {
+      const { user: updated } = await updateUser(user.id, {
+        ...form,
+        department_id: form.department_id ? Number(form.department_id) : null,
+      });
+      onUpdated(updated);
+      setIsEditing(false);
+    } catch (err) {
+      setError(err.response?.data?.error?.message || DEFAULT_ERROR_MESSAGE);
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  async function handleDelete() {
+    setIsSubmitting(true);
+    setError(null);
+    try {
+      await deleteUser(user.id);
+      onDeleted(user.id);
+    } catch (err) {
+      setError(err.response?.data?.error?.message || DEFAULT_ERROR_MESSAGE);
+      setConfirmingDelete(false);
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  if (isEditing) {
+    return (
+      <tr className="border-b border-border-subtle">
+        <td className="px-4 py-2">
+          <input
+            value={form.name}
+            onChange={(e) => setForm({ ...form, name: e.target.value })}
+            className="w-full rounded-lg border border-border-subtle bg-surface-900 px-2 py-1 text-sm text-text-primary"
+          />
+        </td>
+        <td className="px-4 py-2">
+          <input
+            value={form.email}
+            onChange={(e) => setForm({ ...form, email: e.target.value })}
+            className="w-full rounded-lg border border-border-subtle bg-surface-900 px-2 py-1 text-sm text-text-primary"
+          />
+        </td>
+        <td className="px-4 py-2">
+          <select
+            value={form.role}
+            onChange={(e) => setForm({ ...form, role: e.target.value })}
+            className="rounded-lg border border-border-subtle bg-surface-900 px-2 py-1 text-sm text-text-primary"
+          >
+            {ROLES.map((role) => (
+              <option key={role} value={role}>
+                {ROLE_LABEL[role]}
+              </option>
+            ))}
+          </select>
+        </td>
+        <td className="px-4 py-2">
+          <select
+            value={form.department_id}
+            onChange={(e) => setForm({ ...form, department_id: e.target.value })}
+            className="rounded-lg border border-border-subtle bg-surface-900 px-2 py-1 text-sm text-text-primary"
+          >
+            <option value="">未指定</option>
+            {departments.map((dept) => (
+              <option key={dept.id} value={dept.id}>
+                {dept.name}
+              </option>
+            ))}
+          </select>
+        </td>
+        <td className="space-x-2 px-4 py-2">
+          <button
+            type="button"
+            disabled={isSubmitting}
+            onClick={handleSave}
+            className="rounded-lg bg-accent-500 px-3 py-1 text-xs font-medium text-surface-950 disabled:opacity-50"
+          >
+            儲存
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsEditing(false)}
+            className="rounded-lg border border-border-subtle px-3 py-1 text-xs text-text-secondary"
+          >
+            取消
+          </button>
+          {error && <span className="block text-xs text-status-danger">{error}</span>}
+        </td>
+      </tr>
+    );
+  }
+
+  return (
+    <tr className="border-b border-border-subtle last:border-0">
+      <td className="px-4 py-3 text-text-primary">{user.name}</td>
+      <td className="px-4 py-3 text-text-secondary">{user.email}</td>
+      <td className="px-4 py-3 text-text-secondary">{ROLE_LABEL[user.role] ?? user.role}</td>
+      <td className="px-4 py-3 text-text-secondary">{user.department_name ?? '—'}</td>
+      <td className="space-x-2 px-4 py-3">
+        <button
+          type="button"
+          onClick={() => setIsEditing(true)}
+          className="rounded-lg border border-border-subtle px-3 py-1 text-xs text-text-secondary hover:text-text-primary"
+        >
+          編輯
+        </button>
+        {confirmingDelete ? (
+          <>
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={handleDelete}
+              className="rounded-lg bg-status-danger px-3 py-1 text-xs font-medium text-surface-950 disabled:opacity-50"
+            >
+              確認刪除
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmingDelete(false)}
+              className="rounded-lg border border-border-subtle px-3 py-1 text-xs text-text-secondary"
+            >
+              取消
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setConfirmingDelete(true)}
+            className="rounded-lg border border-status-danger px-3 py-1 text-xs text-status-danger hover:bg-surface-800"
+          >
+            刪除
+          </button>
+        )}
+        {error && <span className="block text-xs text-status-danger">{error}</span>}
+      </td>
+    </tr>
+  );
+}
+
+function UserManagementContent() {
+  const [users, setUsers] = useState([]);
+  const [departments, setDepartments] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([getUsers(), getDepartments()])
+      .then(([usersData, departmentsData]) => {
+        if (cancelled) return;
+        setUsers(usersData.users);
+        setDepartments(departmentsData.departments);
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  function handleCreated(user) {
+    setUsers((prev) => [...prev, user]);
+  }
+
+  function handleUpdated(updated) {
+    setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
+  }
+
+  function handleDeleted(id) {
+    setUsers((prev) => prev.filter((u) => u.id !== id));
+  }
+
+  if (isLoading) {
+    return <div className="glass-panel rounded-xl p-8 text-center text-text-secondary">載入中...</div>;
+  }
+
+  return (
+    <div className="space-y-4">
+      <h2 className="text-xl font-semibold text-text-primary">員工管理</h2>
+
+      <CreateUserForm departments={departments} onCreated={handleCreated} />
+
+      <div className="glass-panel overflow-x-auto rounded-xl">
+        <table className="w-full text-left text-sm">
+          <thead>
+            <tr className="border-b border-border-subtle text-text-muted">
+              <th className="px-4 py-3">姓名</th>
+              <th className="px-4 py-3">電子郵件</th>
+              <th className="px-4 py-3">角色</th>
+              <th className="px-4 py-3">部門</th>
+              <th className="px-4 py-3">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            {users.map((user) => (
+              <UserRow
+                key={user.id}
+                user={user}
+                departments={departments}
+                onUpdated={handleUpdated}
+                onDeleted={handleDeleted}
+              />
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+export function UserManagementPage() {
+  return (
+    <RoleGate roles={['admin']}>
+      <UserManagementContent />
+    </RoleGate>
+  );
+}

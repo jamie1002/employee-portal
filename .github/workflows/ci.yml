@@ -1,0 +1,107 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: employee_portal
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d employee_portal"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+      postgres_test:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: employee_portal_test
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d employee_portal_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # 明顯的測試假值，非真實密鑰（見 SPEC.md、design 決策 6）
+      NODE_ENV: development
+      PORT: 3000
+      APP_TIMEZONE: Asia/Taipei
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/employee_portal
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5433/employee_portal_test
+      JWT_SECRET: ci-test-jwt-secret-not-for-production-use
+      JWT_EXPIRES_IN: 8h
+      CORS_ORIGINS: http://localhost:5173
+      VITE_API_BASE_URL: /api
+
+    steps:
+      - name: 取出程式碼
+        uses: actions/checkout@v4
+
+      - name: 設定 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: 安裝相依套件
+        run: npm ci
+
+      # 與本機開發完全相同的指令與同一套測試 helper，不另寫第二份初始化流程（見 design 決策 4）
+      - name: 執行資料庫遷移
+        run: npm run db:migrate
+
+      - name: 寫入種子資料
+        run: npm run db:seed
+
+      - name: 後端測試（Vitest）
+        run: npm run test:backend
+
+      - name: 前端測試（Vitest）
+        run: npm run test:frontend
+
+      - name: 前端建置
+        run: npm run build --workspace frontend
+
+      - name: 快取 Playwright 瀏覽器
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: 安裝 Playwright 瀏覽器與系統相依套件
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium
+
+      - name: 快取命中時仍需安裝系統相依套件
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
+
+      - name: 執行 E2E 測試（Playwright）
+        run: npm run test:e2e
+        env:
+          CI: true
+
+      - name: 失敗時上傳截圖與 trace
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: e2e/test-results
+          retention-days: 7

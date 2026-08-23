@@ -11,6 +11,9 @@ import { leaveRequestRouter } from './routes/leaveRequest.routes.js';
 import { overtimeRequestRouter } from './routes/overtimeRequest.routes.js';
 import { roomRouter } from './routes/room.routes.js';
 import { roomBookingRouter } from './routes/roomBooking.routes.js';
+import { userRouter } from './routes/user.routes.js';
+import { departmentRouter } from './routes/department.routes.js';
+import { demoRouter } from './routes/demo.routes.js';
 import { errorHandler } from './middleware/errorHandler.js';
 
 const allowedOrigins = (env.CORS_ORIGINS || 'http://localhost:5173')
@@ -38,5 +41,8 @@ app.use('/api', leaveRequestRouter);
 app.use('/api', overtimeRequestRouter);
 app.use('/api', roomRouter);
 app.use('/api', roomBookingRouter);
+app.use('/api', userRouter);
+app.use('/api', departmentRouter);
+app.use('/api', demoRouter);
 
 app.use(errorHandler);

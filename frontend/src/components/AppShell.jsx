@@ -1,5 +1,7 @@
 import { NavLink, Outlet } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
+import { RoleGate } from './RoleGate.jsx';
+import { DemoResetButton } from './DemoResetButton.jsx';
 
 const ROLE_LABEL = {
   admin: '系統管理者',
@@ -15,7 +17,9 @@ const NAV_ITEMS = [
   { to: '/requests', label: '我的申請', roles: ['admin', 'manager', 'employee'] },
   { to: '/venue', label: '場地借用', roles: ['admin', 'manager', 'employee'] },
   { to: '/approvals', label: '審核中心', roles: ['admin', 'manager'] },
+  { to: '/team', label: '部門成員', roles: ['manager'] },
   { to: '/admin/employees', label: '員工管理', roles: ['admin'] },
+  { to: '/admin/departments', label: '部門管理', roles: ['admin'] },
   { to: '/admin/attendance', label: '全公司出勤', roles: ['admin'] },
   { to: '/admin/settings', label: '系統設定', roles: ['admin'] },
 ];
@@ -49,6 +53,9 @@ export function AppShell() {
 
       <div className="flex flex-1 flex-col">
         <header className="flex items-center justify-end gap-3 border-b border-border-subtle bg-surface-900 px-6 py-3">
+          <RoleGate roles={['admin']}>
+            <DemoResetButton />
+          </RoleGate>
           <span className="text-sm text-text-primary">{user.name}</span>
           <span className="rounded-full border border-accent-500 px-2 py-0.5 text-xs text-accent-400">
             {ROLE_LABEL[user.role]}

@@ -14,6 +14,9 @@ import { LeaveRequestPage } from './pages/requests/LeaveRequestPage.jsx';
 import { OvertimeRequestPage } from './pages/requests/OvertimeRequestPage.jsx';
 import { ReviewCenterPage } from './pages/review/ReviewCenterPage.jsx';
 import { VenueBookingPage } from './pages/VenueBookingPage.jsx';
+import { UserManagementPage } from './pages/admin/UserManagementPage.jsx';
+import { DepartmentPage } from './pages/admin/DepartmentPage.jsx';
+import { TeamPage } from './pages/manager/TeamPage.jsx';
 
 export function AppRoutes() {
   return (
@@ -41,6 +44,9 @@ export function AppRoutes() {
           />
           <Route path="/admin/attendance" element={<CompanyAttendancePage />} />
           <Route path="/admin/settings" element={<SettingsPage />} />
+          <Route path="/admin/employees" element={<UserManagementPage />} />
+          <Route path="/admin/departments" element={<DepartmentPage />} />
+          <Route path="/team" element={<TeamPage />} />
         </Route>
       </Route>
 
