@@ -109,4 +109,4 @@
 - [x] 13.3 `npm run test:frontend` → 全綠
 - [x] 13.4 `npm run test:e2e` → 全綠
 - [x] 13.5 手動確認：`npm run dev` 後點三顆按鈕皆能登入，且角色徽章與導覽項目正確
-- [ ] 13.6 以 git 提交本 change 的所有變更
+- [x] 13.6 以 git 提交本 change 的所有變更
