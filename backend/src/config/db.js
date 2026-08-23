@@ -1,14 +1,29 @@
 import pg from 'pg';
 import { env } from './env.js';
 
+// 測試環境下，app 自身的 pool 也必須連到 TEST_DATABASE_URL，
+// 否則 supertest 打 app 時查到的是開發資料庫，
+// 而 tests/helpers/db.js 的 resetDatabase() 清空與重建種子的卻是另一個資料庫（見 openspec/specs/test-infrastructure）。
+function resolveConnectionString() {
+  if (env.NODE_ENV === 'test') {
+    if (!env.TEST_DATABASE_URL) {
+      throw new Error('錯誤：NODE_ENV=test 時必須設定 TEST_DATABASE_URL。');
+    }
+    return env.TEST_DATABASE_URL;
+  }
+  return env.DATABASE_URL;
+}
+
 function resolveSsl(connectionString) {
   const isLocal = /localhost|127\.0\.0\.1|@postgres[:/]/.test(connectionString);
   return isLocal ? false : { rejectUnauthorized: false };
 }
 
+const connectionString = resolveConnectionString();
+
 export const pool = new pg.Pool({
-  connectionString: env.DATABASE_URL,
-  ssl: resolveSsl(env.DATABASE_URL),
+  connectionString,
+  ssl: resolveSsl(connectionString),
 });
 
 /**

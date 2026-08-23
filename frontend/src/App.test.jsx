@@ -1,20 +1,16 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import App from './App.jsx';
 
 describe('App', () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
+  beforeEach(() => {
+    localStorage.clear();
   });
 
-  it('渲染標題與說明文字', async () => {
-    global.fetch = vi.fn().mockResolvedValue({
-      json: () => Promise.resolve({ status: 'ok', database: 'connected', serverTime: 'now' }),
-    });
-
+  it('未登入時渲染登入頁，含品牌標題與登入表單', () => {
     render(<App />);
 
     expect(screen.getByText('Employee Portal')).toBeInTheDocument();
-    expect(screen.getByText('企業員工管理與出勤系統')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '登入' })).toBeInTheDocument();
   });
 });
