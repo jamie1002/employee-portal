@@ -4,6 +4,9 @@ import { AppShell } from './components/AppShell.jsx';
 import { LoginPage } from './pages/LoginPage.jsx';
 import { ChangePasswordPage } from './pages/ChangePasswordPage.jsx';
 import { DashboardPage } from './pages/DashboardPage.jsx';
+import { AttendancePage } from './pages/AttendancePage.jsx';
+import { CompanyAttendancePage } from './pages/admin/CompanyAttendancePage.jsx';
+import { SettingsPage } from './pages/admin/SettingsPage.jsx';
 
 export function AppRoutes() {
   return (
@@ -15,6 +18,9 @@ export function AppRoutes() {
 
         <Route element={<AppShell />}>
           <Route path="/dashboard" element={<DashboardPage />} />
+          <Route path="/attendance" element={<AttendancePage />} />
+          <Route path="/admin/attendance" element={<CompanyAttendancePage />} />
+          <Route path="/admin/settings" element={<SettingsPage />} />
         </Route>
       </Route>
 

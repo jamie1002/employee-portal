@@ -7,7 +7,7 @@ const ROLE_LABEL = {
   employee: '一般員工',
 };
 
-// 後續模組（attendance-punch、requests-workflow、venue-booking、demo-and-deploy）
+// 後續模組（requests-workflow、venue-booking、demo-and-deploy）
 // 會補上對應路由；此處先依 SPEC.md §3 RBAC 矩陣建立導覽項目與角色可見性。
 const NAV_ITEMS = [
   { to: '/dashboard', label: '儀表板', roles: ['admin', 'manager', 'employee'] },
@@ -16,6 +16,7 @@ const NAV_ITEMS = [
   { to: '/venue', label: '場地借用', roles: ['admin', 'manager', 'employee'] },
   { to: '/approvals', label: '審核中心', roles: ['admin', 'manager'] },
   { to: '/admin/employees', label: '員工管理', roles: ['admin'] },
+  { to: '/admin/attendance', label: '全公司出勤', roles: ['admin'] },
   { to: '/admin/settings', label: '系統設定', roles: ['admin'] },
 ];
 
