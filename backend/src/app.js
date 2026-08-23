@@ -9,6 +9,8 @@ import { settingsRouter } from './routes/settings.routes.js';
 import { punchRequestRouter } from './routes/punchRequest.routes.js';
 import { leaveRequestRouter } from './routes/leaveRequest.routes.js';
 import { overtimeRequestRouter } from './routes/overtimeRequest.routes.js';
+import { roomRouter } from './routes/room.routes.js';
+import { roomBookingRouter } from './routes/roomBooking.routes.js';
 import { errorHandler } from './middleware/errorHandler.js';
 
 const allowedOrigins = (env.CORS_ORIGINS || 'http://localhost:5173')
@@ -34,5 +36,7 @@ app.use('/api', settingsRouter);
 app.use('/api', punchRequestRouter);
 app.use('/api', leaveRequestRouter);
 app.use('/api', overtimeRequestRouter);
+app.use('/api', roomRouter);
+app.use('/api', roomBookingRouter);
 
 app.use(errorHandler);

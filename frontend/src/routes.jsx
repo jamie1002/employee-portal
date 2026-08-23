@@ -13,6 +13,7 @@ import { PunchRequestPage } from './pages/requests/PunchRequestPage.jsx';
 import { LeaveRequestPage } from './pages/requests/LeaveRequestPage.jsx';
 import { OvertimeRequestPage } from './pages/requests/OvertimeRequestPage.jsx';
 import { ReviewCenterPage } from './pages/review/ReviewCenterPage.jsx';
+import { VenueBookingPage } from './pages/VenueBookingPage.jsx';
 
 export function AppRoutes() {
   return (
@@ -29,6 +30,7 @@ export function AppRoutes() {
           <Route path="/requests/punch/new" element={<PunchRequestPage />} />
           <Route path="/requests/leave/new" element={<LeaveRequestPage />} />
           <Route path="/requests/overtime/new" element={<OvertimeRequestPage />} />
+          <Route path="/venue" element={<VenueBookingPage />} />
           <Route
             path="/approvals"
             element={
