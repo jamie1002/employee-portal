@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { createPunchRequest } from '../../api/requests.api.js';
 
 function toIso(date, time) {
@@ -9,8 +9,10 @@ function toIso(date, time) {
 
 export function PunchRequestPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  // 首頁異常通知的補打卡連結帶 ?date= 預填申請日期（見 MonthlyAttendanceSummary）。
   const [type, setType] = useState('in');
-  const [targetDate, setTargetDate] = useState('');
+  const [targetDate, setTargetDate] = useState(searchParams.get('date') ?? '');
   const [inTime, setInTime] = useState('');
   const [outTime, setOutTime] = useState('');
   const [reason, setReason] = useState('');

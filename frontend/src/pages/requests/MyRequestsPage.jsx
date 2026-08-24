@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getMyPunchRequests, getMyLeaveRequests, getMyOvertimeRequests } from '../../api/requests.api.js';
 import { RequestTable } from '../../components/RequestTable.jsx';
-import { RequestStatusBadge } from '../../components/RequestStatusBadge.jsx';
+import { RequestStatusCell } from '../../components/RequestStatusCell.jsx';
 
 const PUNCH_TYPE_LABEL = { in: '補上班卡', out: '補下班卡', both: '補上下班卡' };
 
@@ -30,8 +30,7 @@ const TABS = [
       { key: 'requested_in_time', label: '上班時間', render: (r) => formatDateTime(r.requested_in_time) },
       { key: 'requested_out_time', label: '下班時間', render: (r) => formatDateTime(r.requested_out_time) },
       { key: 'reason', label: '申請理由' },
-      { key: 'status', label: '狀態', render: (r) => <RequestStatusBadge status={r.status} /> },
-      { key: 'review_note', label: '審核備註', render: (r) => r.review_note ?? '—' },
+      { key: 'status', label: '狀態', render: (r) => <RequestStatusCell request={r} /> },
     ],
   },
   {
@@ -44,8 +43,7 @@ const TABS = [
       { key: 'start_time', label: '開始時間', render: (r) => formatDateTime(r.start_time) },
       { key: 'end_time', label: '結束時間', render: (r) => formatDateTime(r.end_time) },
       { key: 'hours', label: '時數' },
-      { key: 'status', label: '狀態', render: (r) => <RequestStatusBadge status={r.status} /> },
-      { key: 'review_note', label: '審核備註', render: (r) => r.review_note ?? '—' },
+      { key: 'status', label: '狀態', render: (r) => <RequestStatusCell request={r} /> },
     ],
   },
   {
@@ -57,8 +55,7 @@ const TABS = [
       { key: 'start_time', label: '開始時間', render: (r) => formatDateTime(r.start_time) },
       { key: 'end_time', label: '結束時間', render: (r) => formatDateTime(r.end_time) },
       { key: 'hours', label: '時數' },
-      { key: 'status', label: '狀態', render: (r) => <RequestStatusBadge status={r.status} /> },
-      { key: 'review_note', label: '審核備註', render: (r) => r.review_note ?? '—' },
+      { key: 'status', label: '狀態', render: (r) => <RequestStatusCell request={r} /> },
     ],
   },
 ];

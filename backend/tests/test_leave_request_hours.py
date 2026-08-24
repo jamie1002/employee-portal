@@ -137,3 +137,33 @@ async def test_weekend_spanning_request_created_matches_pure_function(client):
     assert res.status_code == 201
     assert float(res.json()["request"]["hours"]) == 18
     assert res.json()["request"]["status"] == "pending"
+
+
+async def test_special_leave_reason_optional(client):
+    """特別休假（年假）reason 非必填，其餘假別仍為必填。"""
+    token = await _login(client, "employee@demo.com", "Employee123!")
+
+    special_leave_res = await client.post(
+        "/leave-requests",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "leave_type": "特別休假",
+            "start_time": "2026-09-10T09:00:00+08:00",
+            "end_time": "2026-09-10T18:00:00+08:00",
+            "reason": "",
+        },
+    )
+    assert special_leave_res.status_code == 201
+    assert special_leave_res.json()["request"]["reason"] == ""
+
+    personal_leave_res = await client.post(
+        "/leave-requests",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "leave_type": "事假",
+            "start_time": "2026-09-11T09:00:00+08:00",
+            "end_time": "2026-09-11T18:00:00+08:00",
+            "reason": "",
+        },
+    )
+    assert personal_leave_res.status_code == 400

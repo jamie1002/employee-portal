@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
+import { AboutModal } from '../components/AboutModal.jsx';
 
 const DEMO_ACCOUNTS = [
   { icon: '👑', label: '管理者 Admin', email: 'admin@demo.com', password: 'Admin123!' },
@@ -15,6 +16,7 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [showAbout, setShowAbout] = useState(false);
   // React 的 setState 是否已提交無法在同一個事件迴圈內同步觀察到，
   // 用 ref 做「檢查並設定」才能保證連續兩次點擊不會同時通過guard（state 只負責畫面上的 disabled 呈現）。
   const isSubmittingRef = useRef(false);
@@ -58,8 +60,19 @@ export function LoginPage() {
   return (
     <div className="min-h-screen flex items-center justify-center p-8">
       <div className="glass-panel rounded-xl p-8 max-w-md w-full">
-        <h1 className="text-2xl font-semibold text-accent-400">Employee Portal</h1>
-        <p className="mt-1 text-text-secondary">企業員工管理與出勤系統</p>
+        <div className="flex items-start justify-between">
+          <div>
+            <h1 className="text-2xl font-semibold text-accent-400">Employee Portal</h1>
+            <p className="mt-1 text-text-secondary">企業員工管理與出勤系統</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowAbout(true)}
+            className="whitespace-nowrap rounded-lg border border-border-subtle px-3 py-1.5 text-xs text-text-secondary hover:border-accent-500 hover:text-text-primary"
+          >
+            查看專案說明
+          </button>
+        </div>
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
           <div>
@@ -123,6 +136,8 @@ export function LoginPage() {
           ))}
         </div>
       </div>
+
+      {showAbout && <AboutModal onClose={() => setShowAbout(false)} />}
     </div>
   );
 }

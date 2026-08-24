@@ -29,7 +29,8 @@ export function LeaveQuotaSummary() {
       </div>
 
       <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {quotas.map((q) => (
+        {/* 公假不設剩餘量概念（見 SPEC.md §4.5），整列不顯示，而非只隱藏數字。 */}
+        {quotas.filter((q) => q.leave_type !== '公假').map((q) => (
           <div key={q.leave_type} className="rounded-lg border border-border-subtle p-3">
             <p className="text-xs text-text-muted">{q.leave_type}</p>
             <p className="mt-1 text-lg font-semibold text-accent-400">

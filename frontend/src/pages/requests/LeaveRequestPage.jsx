@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { createLeaveRequest } from '../../api/requests.api.js';
 import { getSettings } from '../../api/settings.api.js';
 
 const LEAVE_TYPES = ['事假', '病假', '特別休假', '公假'];
+// 特別休假（年假）是員工自己的權益假別，不強制填理由；其餘假別仍為必填（見 request-submission spec）。
+const OPTIONAL_REASON_TYPE = '特別休假';
 
 function pad(n) {
   return String(n).padStart(2, '0');
@@ -57,15 +59,21 @@ function calculateLeaveHoursPreview(startDate, startTime, endDate, endTime, sett
 
 export function LeaveRequestPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  // 首頁異常通知的請假連結帶 ?date= 預填申請日期（見 MonthlyAttendanceSummary）。
+  const prefilledDate = searchParams.get('date') ?? '';
   const [settings, setSettings] = useState(null);
   const [leaveType, setLeaveType] = useState(LEAVE_TYPES[0]);
-  const [startDate, setStartDate] = useState('');
+  const [isFullDay, setIsFullDay] = useState(false);
+  const [startDate, setStartDate] = useState(prefilledDate);
   const [startTime, setStartTime] = useState('');
-  const [endDate, setEndDate] = useState('');
+  const [endDate, setEndDate] = useState(prefilledDate);
   const [endTime, setEndTime] = useState('');
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const isReasonRequired = leaveType !== OPTIONAL_REASON_TYPE;
 
   useEffect(() => {
     let cancelled = false;
@@ -76,6 +84,18 @@ export function LeaveRequestPage() {
       cancelled = true;
     };
   }, []);
+
+  // 勾選「整天」後帶入當天表定工時；再取消勾選則恢復手動輸入（不清空已填時間）。
+  function handleFullDayToggle(checked) {
+    setIsFullDay(checked);
+    if (checked && settings) {
+      const today = startDate || new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' });
+      setStartDate(today);
+      setEndDate(today);
+      setStartTime(settings.work_start_time.slice(0, 5));
+      setEndTime(settings.work_end_time.slice(0, 5));
+    }
+  }
 
   const previewHours = calculateLeaveHoursPreview(startDate, startTime, endDate, endTime, settings);
 
@@ -124,6 +144,17 @@ export function LeaveRequestPage() {
           </select>
         </div>
 
+        <label htmlFor="isFullDay" className="flex items-center gap-2 text-sm text-text-secondary">
+          <input
+            id="isFullDay"
+            type="checkbox"
+            checked={isFullDay}
+            onChange={(event) => handleFullDayToggle(event.target.checked)}
+            className="rounded border-border-subtle"
+          />
+          整天（自動帶入當天表定上下班時間）
+        </label>
+
         <div className="flex flex-wrap gap-4">
           <div>
             <label htmlFor="startDate" className="mb-1 block text-xs text-text-muted">
@@ -146,9 +177,10 @@ export function LeaveRequestPage() {
               id="startTime"
               type="time"
               required
+              disabled={isFullDay}
               value={startTime}
               onChange={(event) => setStartTime(event.target.value)}
-              className="rounded-lg border border-border-subtle bg-surface-900 px-3 py-2 text-sm text-text-primary"
+              className="rounded-lg border border-border-subtle bg-surface-900 px-3 py-2 text-sm text-text-primary disabled:opacity-50"
             />
           </div>
         </div>
@@ -175,9 +207,10 @@ export function LeaveRequestPage() {
               id="endTime"
               type="time"
               required
+              disabled={isFullDay}
               value={endTime}
               onChange={(event) => setEndTime(event.target.value)}
-              className="rounded-lg border border-border-subtle bg-surface-900 px-3 py-2 text-sm text-text-primary"
+              className="rounded-lg border border-border-subtle bg-surface-900 px-3 py-2 text-sm text-text-primary disabled:opacity-50"
             />
           </div>
         </div>
@@ -188,11 +221,11 @@ export function LeaveRequestPage() {
 
         <div>
           <label htmlFor="reason" className="mb-1 block text-xs text-text-muted">
-            申請理由
+            申請理由{!isReasonRequired && '（特別休假可不填）'}
           </label>
           <textarea
             id="reason"
-            required
+            required={isReasonRequired}
             rows={3}
             value={reason}
             onChange={(event) => setReason(event.target.value)}

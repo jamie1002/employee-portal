@@ -56,7 +56,13 @@ def parse_create_leave_request(data: dict) -> dict:
 
     start_time = parse_datetime_field(data, "start_time")
     end_time = parse_datetime_field(data, "end_time")
-    reason = require_str(data, "reason", "請填寫申請理由")
+
+    # 特別休假（年假）是員工自己的權益假別，不強制填理由；其餘假別仍為必填。
+    if leave_type == "特別休假":
+        reason_raw = data.get("reason")
+        reason = reason_raw.strip() if isinstance(reason_raw, str) else ""
+    else:
+        reason = require_str(data, "reason", "請填寫申請理由")
 
     if end_time <= start_time:
         raise validation_error("結束時間必須晚於開始時間")

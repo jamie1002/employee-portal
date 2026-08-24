@@ -5,6 +5,9 @@ import { useAuth } from '../../context/AuthContext.jsx';
 
 const ROLE_LABEL = { admin: '系統管理者', manager: '部門主管', employee: '一般員工' };
 const ROLES = ['admin', 'manager', 'employee'];
+// 建立／編輯表單不提供 admin 選項：系統為唯一管理者設計，後端 SINGLE_ADMIN_ONLY／
+// LAST_ADMIN_PROTECTED 仍是最後防線，前端僅是不讓使用者走進一條必然被拒絕的路徑。
+const SELECTABLE_ROLES = ['manager', 'employee'];
 const DEFAULT_ERROR_MESSAGE = '操作失敗，請稍後再試';
 
 const EMPTY_CREATE_FORM = { name: '', email: '', role: 'employee', department_id: '', password: '' };
@@ -62,7 +65,7 @@ function CreateUserForm({ departments, onCreated }) {
         disabled={isSubmitting}
         className="rounded-lg border border-border-subtle bg-surface-900 px-3 py-2 text-sm text-text-primary disabled:opacity-50"
       >
-        {ROLES.map((role) => (
+        {SELECTABLE_ROLES.map((role) => (
           <option key={role} value={role}>
             {ROLE_LABEL[role]}
           </option>
@@ -173,7 +176,7 @@ function UserRow({ user, departments, canManage, onUpdated, onDeleted }) {
             onChange={(e) => setForm({ ...form, role: e.target.value })}
             className="rounded-lg border border-border-subtle bg-surface-900 px-2 py-1 text-sm text-text-primary"
           >
-            {ROLES.map((role) => (
+            {SELECTABLE_ROLES.map((role) => (
               <option key={role} value={role}>
                 {ROLE_LABEL[role]}
               </option>
@@ -240,7 +243,10 @@ function UserRow({ user, departments, canManage, onUpdated, onDeleted }) {
       <td className="px-4 py-3 text-text-secondary">{user.department_name ?? '—'}</td>
       <td className="px-4 py-3 text-text-secondary">{user.extension_number ?? '—'}</td>
       <td className="px-4 py-3 text-text-secondary">{user.hire_date ?? '—'}</td>
-      {canManage && (
+      {canManage && user.role === 'admin' && (
+        <td className="px-4 py-3 text-xs text-text-muted">系統管理者帳號不提供編輯入口</td>
+      )}
+      {canManage && user.role !== 'admin' && (
         <td className="space-x-2 px-4 py-3">
           <button
             type="button"
