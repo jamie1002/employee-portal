@@ -292,19 +292,35 @@ function UserRow({ user, departments, canManage, onUpdated, onDeleted }) {
 function UserManagementContent() {
   const { user: currentUser } = useAuth();
   const isAdmin = currentUser.role === 'admin';
+  // GET /api/departments 對 employee 回 403（見 SPEC §3 RBAC 矩陣，部門管理僅 admin／manager
+  // 可查）。員工資訊頁的員工資訊本身對所有角色開放，部門篩選器只是輔助功能，故只在
+  // admin／manager 才嘗試查詢與顯示，避免 employee 打這支 API 必然得到的 403。
+  const canViewDepartments = currentUser.role === 'admin' || currentUser.role === 'manager';
   const [users, setUsers] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [departmentFilter, setDepartmentFilter] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([getUsers(), getDepartments()])
-      .then(([usersData, departmentsData]) => {
+
+    // 用 allSettled 而非 all：department 查詢對 employee 必然 403，不該讓它拖垮 users 的載入
+    // （見 design 決策：員工資訊頁員工看不到的成因排查）。
+    Promise.allSettled([getUsers(), canViewDepartments ? getDepartments() : Promise.resolve(null)])
+      .then(([usersResult, departmentsResult]) => {
         if (cancelled) return;
-        setUsers(usersData.users);
-        setDepartments(departmentsData.departments);
+
+        if (usersResult.status === 'fulfilled') {
+          setUsers(usersResult.value.users);
+        } else {
+          setLoadError(usersResult.reason?.response?.data?.error?.message || '員工資訊載入失敗，請稍後再試');
+        }
+
+        if (departmentsResult.status === 'fulfilled' && departmentsResult.value) {
+          setDepartments(departmentsResult.value.departments);
+        }
       })
       .finally(() => {
         if (!cancelled) setIsLoading(false);
@@ -312,7 +328,7 @@ function UserManagementContent() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [canViewDepartments]);
 
   function handleCreated(user) {
     setUsers((prev) => [...prev, user]);
@@ -338,6 +354,10 @@ function UserManagementContent() {
     return <div className="glass-panel rounded-xl p-8 text-center text-text-secondary">載入中...</div>;
   }
 
+  if (loadError) {
+    return <div className="glass-panel rounded-xl p-8 text-center text-status-danger">{loadError}</div>;
+  }
+
   return (
     <div className="space-y-4">
       <h2 className="text-xl font-semibold text-text-primary">員工資訊</h2>
@@ -347,18 +367,20 @@ function UserManagementContent() {
       </RoleGate>
 
       <div className="flex flex-wrap gap-3">
-        <select
-          value={departmentFilter}
-          onChange={(e) => setDepartmentFilter(e.target.value)}
-          className="rounded-lg border border-border-subtle bg-surface-900 px-3 py-2 text-sm text-text-primary"
-        >
-          <option value="">全部部門</option>
-          {departments.map((dept) => (
-            <option key={dept.id} value={String(dept.id)}>
-              {dept.name}
-            </option>
-          ))}
-        </select>
+        {canViewDepartments && (
+          <select
+            value={departmentFilter}
+            onChange={(e) => setDepartmentFilter(e.target.value)}
+            className="rounded-lg border border-border-subtle bg-surface-900 px-3 py-2 text-sm text-text-primary"
+          >
+            <option value="">全部部門</option>
+            {departments.map((dept) => (
+              <option key={dept.id} value={String(dept.id)}>
+                {dept.name}
+              </option>
+            ))}
+          </select>
+        )}
         <select
           value={roleFilter}
           onChange={(e) => setRoleFilter(e.target.value)}

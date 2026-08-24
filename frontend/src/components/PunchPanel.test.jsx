@@ -4,8 +4,10 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { PunchPanel } from './PunchPanel.jsx';
 import * as attendanceApi from '../api/attendance.api.js';
+import * as settingsApi from '../api/settings.api.js';
 
 vi.mock('../api/attendance.api.js');
+vi.mock('../api/settings.api.js');
 
 // PunchPanel 內部改用 useNavigate（下班打卡超過 19 點的彈窗選「申請加班」時導頁），
 // 元件測試須提供 Router context 才能渲染，否則會拋出
@@ -34,6 +36,9 @@ function buildToday(overrides = {}) {
 describe('PunchPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    settingsApi.getSettings.mockResolvedValue({
+      settings: { work_start_time: '09:00:00', work_end_time: '18:00:00', grace_period_minutes: 10 },
+    });
   });
 
   it('尚未打卡時「上班打卡」啟用、「下班打卡」停用', async () => {

@@ -94,5 +94,6 @@ async def test_approved_counts_pending_and_rejected_do_not(client):
 
     after = await client.get("/leave-quota/me", headers={"Authorization": f"Bearer {employee_token}"})
     personal_after = next(q for q in after.json()["quota"] if q["leave_type"] == "事假")
-    assert personal_after["used_hours"] == 4
-    assert personal_after["remaining_hours"] == 108
+    # 09:00–13:00 扣掉 12:00–13:00 午休 = 3 小時（見批次二 #11：請假時數扣除午休）。
+    assert personal_after["used_hours"] == 3
+    assert personal_after["remaining_hours"] == 109

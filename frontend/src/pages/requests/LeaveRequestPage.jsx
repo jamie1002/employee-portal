@@ -29,8 +29,9 @@ function weekdayOf(dateStr) {
   return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
 }
 
-// 與後端 leaveHours.service.js 的 calculateLeaveHours() 採用同一套演算法（逐工作日交集、跳過週六日），
-// 供表單即時預覽；正式時數仍以後端建立後回傳的 hours 為準（見 request-submission spec 的即時預覽情境）。
+// 與後端 leave_hours.py 的 calculate_leave_hours() 採用同一套演算法（逐工作日交集、跳過週六日、
+// 扣除固定午休區間），供表單即時預覽；正式時數仍以後端建立後回傳的 hours 為準。
+// 午休區間固定（不隨打卡時間浮動）——請假沒有實際打卡時間可據以浮動，與出勤的浮動午休計算刻意不同。
 function calculateLeaveHoursPreview(startDate, startTime, endDate, endTime, settings) {
   if (!startDate || !startTime || !endDate || !endTime || !settings) return null;
 
@@ -40,6 +41,8 @@ function calculateLeaveHoursPreview(startDate, startTime, endDate, endTime, sett
 
   const workStart = settings.work_start_time.slice(0, 5);
   const workEnd = settings.work_end_time.slice(0, 5);
+  const lunchStart = (settings.lunch_start_time ?? '12:00').slice(0, 5);
+  const lunchEnd = (settings.lunch_end_time ?? '13:00').slice(0, 5);
 
   let totalMs = 0;
   for (const day of daysBetween(startDate, endDate)) {
@@ -48,10 +51,18 @@ function calculateLeaveHoursPreview(startDate, startTime, endDate, endTime, sett
 
     const dayWorkStart = new Date(`${day}T${workStart}:00+08:00`);
     const dayWorkEnd = new Date(`${day}T${workEnd}:00+08:00`);
-    const lo = start > dayWorkStart ? start : dayWorkStart;
-    const hi = end < dayWorkEnd ? end : dayWorkEnd;
-    const diff = hi.getTime() - lo.getTime();
-    if (diff > 0) totalMs += diff;
+    const dayLunchStart = new Date(`${day}T${lunchStart}:00+08:00`);
+    const dayLunchEnd = new Date(`${day}T${lunchEnd}:00+08:00`);
+
+    for (const [segStart, segEnd] of [
+      [dayWorkStart, dayLunchStart],
+      [dayLunchEnd, dayWorkEnd],
+    ]) {
+      const lo = start > segStart ? start : segStart;
+      const hi = end < segEnd ? end : segEnd;
+      const diff = hi.getTime() - lo.getTime();
+      if (diff > 0) totalMs += diff;
+    }
   }
 
   return Math.round((totalMs / 3_600_000) * 100) / 100;

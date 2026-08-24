@@ -120,33 +120,65 @@ WHERE user_id = 3
 -- ------------------------------------------------------------------------
 -- 示範申請單：補打卡 / 請假 / 加班（各狀態皆有樣本）
 -- ------------------------------------------------------------------------
+-- 日期一律改用「往前／往後數第 N 個工作日」而非「往前／往後數 N 天」：後者若剛好落在
+-- 週六日（如 2026-08-24 重置時 CURRENT_DATE - 8 天會落在週日 8/16），示範資料的補打卡
+-- 目標日期會是非工作日，補打卡申請單上看起來就很奇怪（見 v1.3 批次二 #13）。
+-- workdays_past／workdays_future 各自算出 CURRENT_DATE 前後 60 天內、排除週六日與
+-- holidays 表的工作日清單，供下方以 OFFSET 取第 N 個（0-indexed，故第 N 個工作日用
+-- OFFSET N-1）。
+WITH workdays_past AS (
+  SELECT d::date AS workday, ROW_NUMBER() OVER (ORDER BY d DESC) AS rn
+  FROM generate_series(CURRENT_DATE - 60, CURRENT_DATE - 1, INTERVAL '1 day') AS d
+  WHERE EXTRACT(ISODOW FROM d) < 6
+    AND NOT EXISTS (SELECT 1 FROM holidays h WHERE h.holiday_date = d::date)
+)
 INSERT INTO punch_requests (user_id, target_date, type, requested_in_time, requested_out_time, reason, status)
-VALUES
-  (3, CURRENT_DATE - INTERVAL '5 days', 'in',
-   (CURRENT_DATE - INTERVAL '5 days' + TIME '09:00:00') AT TIME ZONE 'Asia/Taipei', NULL,
-   '忘記打卡，當日確實有到公司上班', 'pending'),
-  (3, CURRENT_DATE - INTERVAL '8 days', 'both',
-   (CURRENT_DATE - INTERVAL '8 days' + TIME '09:00:00') AT TIME ZONE 'Asia/Taipei',
-   (CURRENT_DATE - INTERVAL '8 days' + TIME '18:00:00') AT TIME ZONE 'Asia/Taipei',
-   '系統當機導致無法打卡', 'approved');
+SELECT 3, workday, 'in', (workday + TIME '09:00:00') AT TIME ZONE 'Asia/Taipei', NULL,
+       '忘記打卡，當日確實有到公司上班', 'pending'
+FROM workdays_past WHERE rn = 5
+UNION ALL
+SELECT 3, workday, 'both',
+       (workday + TIME '09:00:00') AT TIME ZONE 'Asia/Taipei',
+       (workday + TIME '18:00:00') AT TIME ZONE 'Asia/Taipei',
+       '系統當機導致無法打卡', 'approved'
+FROM workdays_past WHERE rn = 8;
 
+WITH workdays_past AS (
+  SELECT d::date AS workday, ROW_NUMBER() OVER (ORDER BY d DESC) AS rn
+  FROM generate_series(CURRENT_DATE - 60, CURRENT_DATE - 1, INTERVAL '1 day') AS d
+  WHERE EXTRACT(ISODOW FROM d) < 6
+    AND NOT EXISTS (SELECT 1 FROM holidays h WHERE h.holiday_date = d::date)
+), workdays_future AS (
+  SELECT d::date AS workday, ROW_NUMBER() OVER (ORDER BY d ASC) AS rn
+  FROM generate_series(CURRENT_DATE + 1, CURRENT_DATE + 60, INTERVAL '1 day') AS d
+  WHERE EXTRACT(ISODOW FROM d) < 6
+    AND NOT EXISTS (SELECT 1 FROM holidays h WHERE h.holiday_date = d::date)
+)
 INSERT INTO leave_requests (user_id, leave_type, start_time, end_time, hours, reason, status)
-VALUES
-  (3, '特別休假',
-   (CURRENT_DATE + INTERVAL '3 days' + TIME '09:00:00') AT TIME ZONE 'Asia/Taipei',
-   (CURRENT_DATE + INTERVAL '3 days' + TIME '18:00:00') AT TIME ZONE 'Asia/Taipei',
-   9, '安排個人行程', 'pending'),
-  (3, '病假',
-   (CURRENT_DATE - INTERVAL '10 days' + TIME '09:00:00') AT TIME ZONE 'Asia/Taipei',
-   (CURRENT_DATE - INTERVAL '10 days' + TIME '13:00:00') AT TIME ZONE 'Asia/Taipei',
-   4, '感冒就醫', 'rejected');
+SELECT 3, '特別休假',
+       (workday + TIME '09:00:00') AT TIME ZONE 'Asia/Taipei',
+       (workday + TIME '18:00:00') AT TIME ZONE 'Asia/Taipei',
+       8, '安排個人行程', 'pending'
+FROM workdays_future WHERE rn = 3
+UNION ALL
+SELECT 3, '病假',
+       (workday + TIME '09:00:00') AT TIME ZONE 'Asia/Taipei',
+       (workday + TIME '13:00:00') AT TIME ZONE 'Asia/Taipei',
+       3, '感冒就醫', 'rejected'
+FROM workdays_past WHERE rn = 10;
 
+WITH workdays_past AS (
+  SELECT d::date AS workday, ROW_NUMBER() OVER (ORDER BY d DESC) AS rn
+  FROM generate_series(CURRENT_DATE - 60, CURRENT_DATE - 1, INTERVAL '1 day') AS d
+  WHERE EXTRACT(ISODOW FROM d) < 6
+    AND NOT EXISTS (SELECT 1 FROM holidays h WHERE h.holiday_date = d::date)
+)
 INSERT INTO overtime_requests (user_id, start_time, end_time, hours, reason, status)
-VALUES
-  (3,
-   (CURRENT_DATE - INTERVAL '2 days' + TIME '18:00:00') AT TIME ZONE 'Asia/Taipei',
-   (CURRENT_DATE - INTERVAL '2 days' + TIME '20:00:00') AT TIME ZONE 'Asia/Taipei',
-   2, '專案上線前準備', 'pending');
+SELECT 3,
+       (workday + TIME '18:00:00') AT TIME ZONE 'Asia/Taipei',
+       (workday + TIME '20:00:00') AT TIME ZONE 'Asia/Taipei',
+       2, '專案上線前準備', 'pending'
+FROM workdays_past WHERE rn = 2;
 
 -- ------------------------------------------------------------------------
 -- 示範會議室預約（未來三天）

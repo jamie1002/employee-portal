@@ -7,6 +7,7 @@ from app.schemas.common import (
     require_str,
     validation_error,
 )
+from app.utils.app_error import AppError
 from app.utils.datetime_utils import get_business_date, to_taipei
 
 LEAVE_TYPES = ["事假", "病假", "特別休假", "公假"]
@@ -81,6 +82,12 @@ def parse_create_overtime_request(data: dict) -> dict:
         raise validation_error("加班開始時間須為整點或半點（以半小時為單位）")
     if not _is_half_hour_aligned(end_time):
         raise validation_error("加班結束時間須為整點或半點（以半小時為單位）")
+
+    # 加班最短時數門檻：以半小時為單位對齊後，兩個相異時刻的最小間隔本就恰為 0.5 小時，
+    # 這裡明確檢查是作為獨立、可讀的業務規則防線（獨立 code，日後對齊規則調整也不受影響）。
+    hours = (end_time - start_time).total_seconds() / 3600
+    if hours < 0.5:
+        raise AppError(400, "加班時數不得少於 0.5 小時（30 分鐘）", "OVERTIME_TOO_SHORT")
 
     return {"start_time": start_time, "end_time": end_time, "reason": reason}
 

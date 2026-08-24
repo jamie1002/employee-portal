@@ -48,5 +48,6 @@ async def review(
         action=payload.get("action"),
         review_note=payload.get("review_note"),
         reviewer=current_user,
+        on_approve=leave_request_service.on_approve,
     )
     return {"request": request}

@@ -51,9 +51,12 @@ export function LoginPage() {
     performLogin(email, password);
   }
 
+  // 刻意不寫入 email/password 這兩個 state（也就不會反映到 input 上）：Chrome 會把
+  // 「密碼欄位曾經有值、接著整個表單從 DOM 卸載、且沒有回到登入頁」判定為「透過 JS
+  // 完成的登入」而跳出記住密碼提示。一鍵代入從未讓密碼進入 type="password" 欄位，
+  // 這條啟發式規則就不會被觸發（見 Phase 0 偵查：手動輸入送出仍會觸發，那是瀏覽器對
+  // 一般登入表單的正常行為，不在此修法範圍內，見 README「已知範圍限制」）。
   function handleQuickLogin(account) {
-    setEmail(account.email);
-    setPassword(account.password);
     performLogin(account.email, account.password);
   }
 
@@ -128,10 +131,13 @@ export function LoginPage() {
               type="button"
               disabled={isSubmitting}
               onClick={() => handleQuickLogin(account)}
-              className="flex w-full items-center gap-2 rounded-lg border border-border-subtle px-3 py-2 text-sm text-text-secondary hover:border-accent-500 hover:text-text-primary disabled:opacity-50"
+              className="flex w-full items-center justify-between gap-2 rounded-lg border border-border-subtle px-3 py-2 text-sm text-text-secondary hover:border-accent-500 hover:text-text-primary disabled:opacity-50"
             >
-              <span aria-hidden="true">{account.icon}</span>
-              <span>{account.label}</span>
+              <span className="flex items-center gap-2">
+                <span aria-hidden="true">{account.icon}</span>
+                <span>{account.label}</span>
+              </span>
+              <span className="text-xs text-text-muted">{account.email}</span>
             </button>
           ))}
         </div>
