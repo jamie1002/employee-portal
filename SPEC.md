@@ -20,9 +20,17 @@ React (Vite) + Tailwind CSS + Lucide React + React Router DOM。
 * **⚠️ Tailwind v4 為 CSS-first 設定**：本專案使用 Tailwind CSS v4，**沒有 `tailwind.config.js`**。設定方式為 Vite 引入 `@tailwindcss/vite` plugin，並於主 CSS 檔以 `@import "tailwindcss";` 匯入、以 `@theme { --color-*: ... }` 定義設計 token。任何 v3 時代的 `tailwind.config.js` / `content` 陣列寫法都會**靜默失效**（不報錯但樣式不生效），是本專案最容易浪費時間的陷阱之一。
 
 ### 2.2. 後端 (Backend)
-Node.js (v24+) + Express 5 (RESTful API, 模組化 Router / Controller / Service 三層架構)。
+Python 3.12 + FastAPI (RESTful API, 模組化 Router / Service / Repository 三層架構)。**v1.3 由
+Node.js + Express 5 轉譯而來**，維持相同的 API contract（路徑、方法、request/response 格式、
+狀態碼），前端與 Playwright e2e 皆未因此改動。詳見文末「附錄 C：v1.3 修訂對照表」。
 
-* **⚠️ Express 5 與 4 的差異**：async handler 內拋出的錯誤會自動傳遞至 error middleware（**不需**安裝 `express-async-errors`）；路由萬用字元語法變更，`app.get('*')` 需改寫為 `app.get('/*splat')`。
+* **無 ORM**：資料庫存取層以 `asyncpg` 手寫 SQL，維持 v1.1 以來的既有原則（掌控 UPSERT
+  `COALESCE` 語法與 `EXCLUDE` 排除約束等 SQL 特定行為）。
+* **⚠️ asyncpg 的型別邊界**：DATE／TIME／TIMESTAMPTZ 欄位的查詢參數必須是原生 Python
+  `date`/`time`/`datetime` 物件，傳入字串會直接拋例外（不像部分驅動會嘗試隱式轉換）；
+  NUMERIC 欄位則透過自訂 type codec 以字串傳遞（不轉 `float`/`Decimal`），對齊 Node 版
+  `pg` 驅動預設回傳字串（如 `"8.00"`）並保留宣告的小數位數這一點——這是轉譯時最容易踩雷、
+  且會讓前端顯示壞掉的兩個地方。
 
 ### 2.3. 資料庫 (Database)
 PostgreSQL 16。
@@ -34,8 +42,8 @@ PostgreSQL 16。
 * **JWT 傳輸方式定案為 Bearer Token**（`Authorization: Bearer <token>`，前端存於 `localStorage`）。
   * **選用理由**：前端部署於 Vercel（`*.vercel.app`）、後端部署於 Render（`*.onrender.com`），兩者為不同 site。若採 HTTP-only Cookie，該 Cookie 屬第三方 Cookie，必須設定 `SameSite=None; Secure` + 前端 `withCredentials` + 後端 CORS `credentials: true`，且在 Safari ITP、Brave 與 Chrome 的第三方 Cookie 封鎖政策下有「訪客直接登不進去」的實際風險；同時 `SameSite=None` 等於放棄 SameSite 的 CSRF 防護，需額外實作 CSRF token。
   * **已知取捨**：`localStorage` 可被 JavaScript 讀取，若站台存在 XSS 漏洞則 token 可能外洩。本專案以 React 預設輸出轉義為基礎防線，並**禁止使用 `dangerouslySetInnerHTML`**。此取捨須寫入 README 的技術決策章節。
-* **密碼雜湊使用 `bcryptjs`（非 `bcrypt`）**。
-  * **理由**：`bcrypt@6` 為原生 C++ 模組，在 Node 24 + Windows + Alpine 容器三種環境皆存在 prebuilt binary 缺失、退回 `node-gyp` 編譯而失敗的風險。`bcryptjs@3` 為純 JavaScript 實作，API 相容、雜湊格式相同（`$2a$` / `$2b$`），零編譯風險。
+* **密碼雜湊使用 Python `bcrypt`**。
+  * **理由**：官方 `bcrypt` 套件雖為原生擴充，但對常見平台（Linux/macOS/Windows、x86_64/arm64）皆提供預編譯 wheel，`pip install` 不需本機編譯工具鏈，因此不像 Node 版原生 `bcrypt` 那樣有 `node-gyp` 編譯失敗風險（v1.2 因此選用純 JS 的 `bcryptjs`；v1.3 轉譯為 Python 後可直接用官方 `bcrypt`，見附錄 C）。
   * salt rounds 固定為 `10`。
 
 ### 2.5. 鎖定版本 (Locked Versions)
@@ -44,15 +52,15 @@ PostgreSQL 16。
 
 | 分類 | 套件與版本 |
 | :--- | :--- |
-| 後端 | `express@5.2.1`、`pg@8.23.0`、`bcryptjs@3.0.3`、`jsonwebtoken@9.0.3`、`zod@4.4.3`、`cors@2.8.6`、`helmet@8.3.0`、`nodemailer@9.0.5`、`dotenv@17.4.2`、`pino@10.3.1` |
+| 後端 | `fastapi@0.115.6`、`uvicorn@0.34.0`、`asyncpg@0.30.0`、`pydantic@2.10.4`、`bcrypt@4.2.1`、`PyJWT@2.10.1`、`aiosmtplib@3.0.2`、`structlog@24.4.0`、`APScheduler@3.11.0`、`openpyxl@3.1.5` |
 | 前端 | `react@19.2.8`、`react-router-dom@7.18.2`、`vite@8.2.2`、`tailwindcss@4.3.3`、`@tailwindcss/vite@4.3.3`、`lucide-react@1.33.0`、`axios`、`date-fns@4.4.0` |
-| 測試 | `vitest@4.1.11`、`supertest@7.2.2`、`@testing-library/react@16.3.2`、`@playwright/test@1.62.1` |
+| 測試 | `pytest@8.3.4`、`pytest-asyncio@0.25.1`、`httpx@0.28.1`、`freezegun@1.5.1`、`@testing-library/react@16.3.2`、`@playwright/test@1.62.1` |
 
 ### 2.6. 專案結構 (Monorepo)
 
 ```
 employee-portal/
-├── backend/            # Express API（npm workspace）
+├── backend/            # FastAPI API（獨立 Python 專案，見 backend/requirements.txt）
 ├── frontend/           # Vite + React（npm workspace）
 ├── db/
 │   ├── migrations/     # 依序編號的 SQL 遷移腳本
@@ -296,7 +304,7 @@ employee-portal/
    * 重置後三組展示帳號的 `is_first_login` 固定為 `false`（密碼本就不可變更，見上）。
    * 正式環境另有背景排程：連續閒置超過 `DEMO_RESET_IDLE_MINUTES`（預設 15）分鐘即自動
      觸發同一套重置邏輯，不需要等訪客手動點擊；採「閒置才重置」避免打斷正在操作中的
-     訪客（見 `backend/src/jobs/demoAutoReset.js`）。
+     訪客（見 `backend/app/jobs/demo_auto_reset.py`）。
 
 ---
 
@@ -320,7 +328,7 @@ employee-portal/
 ### 9.1. 三層測試
 | 層級 | 工具 | 範圍 |
 | :--- | :--- | :--- |
-| 後端整合 | Vitest + Supertest + 真實 Postgres | API 契約、RBAC、SQL 正確性、錯誤碼。**本專案的主力防線** |
+| 後端整合 | pytest + httpx.AsyncClient + 真實 Postgres | API 契約、RBAC、SQL 正確性、錯誤碼。**本專案的主力防線** |
 | 前端元件 | Vitest + React Testing Library | 表單驗證、冷啟動橫幅、時間軸衝突渲染、一鍵登入按鈕 |
 | 端到端 | Playwright | §9.2 三大驗收情境，跨模組真實流程 |
 
@@ -341,7 +349,7 @@ employee-portal/
 * **登入安全**：帳號不存在與密碼錯誤須回傳**相同**的 401 訊息，不得洩漏帳號是否存在。
 
 ### 9.4. CI (GitHub Actions)
-push / PR 觸發：`services: postgres:16` → migration + seed → 後端 Vitest → 前端 Vitest → build → Playwright。失敗時以 `actions/upload-artifact` 上傳 Playwright 的截圖與 trace。
+push / PR 觸發：`services: postgres:16` → migration + seed → 後端 pytest → 前端 Vitest → build → Playwright。失敗時以 `actions/upload-artifact` 上傳 Playwright 的截圖與 trace。
 
 ---
 

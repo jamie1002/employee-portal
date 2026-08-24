@@ -1,0 +1,53 @@
+"""≒ Node 版 routes/attendance.routes.js + controllers/attendance.controller.js。"""
+from fastapi import APIRouter, Depends, Request
+
+from app.middleware.auth import get_current_user, require_roles
+from app.schemas.attendance import parse_company_attendance_query, parse_my_attendance_query
+from app.services import attendance as attendance_service
+
+router = APIRouter()
+
+
+# 打卡對象一律取自 token（current_user["id"]），故意不解析請求主體中的任何 user_id。
+@router.post("/attendance/punch-in", status_code=201)
+async def punch_in(current_user: dict = Depends(get_current_user)):
+    attendance = await attendance_service.punch_in(current_user["id"])
+    return {"attendance": attendance}
+
+
+@router.post("/attendance/punch-out", status_code=200)
+async def punch_out(current_user: dict = Depends(get_current_user)):
+    attendance = await attendance_service.punch_out(current_user["id"])
+    return {"attendance": attendance}
+
+
+@router.get("/attendance/today", status_code=200)
+async def get_today(current_user: dict = Depends(get_current_user)):
+    attendance = await attendance_service.get_today(current_user["id"])
+    return {"attendance": attendance}
+
+
+# 查詢對象一律取自 token，故意不解析 query 中的任何 user_id。
+@router.get("/attendance/me", status_code=200)
+async def get_my_records(request: Request, current_user: dict = Depends(get_current_user)):
+    parsed = parse_my_attendance_query(dict(request.query_params))
+    result = await attendance_service.get_my_records(
+        current_user["id"],
+        start_date=parsed["start_date"],
+        end_date=parsed["end_date"],
+        page=parsed["page"],
+        page_size=parsed["page_size"],
+    )
+    return {
+        "records": result["records"],
+        "total": result["total"],
+        "page": result["page"],
+        "page_size": result["page_size"],
+    }
+
+
+@router.get("/attendance", status_code=200)
+async def get_all(request: Request, current_user: dict = Depends(require_roles("admin"))):
+    parsed = parse_company_attendance_query(dict(request.query_params))
+    records = await attendance_service.get_all(user_id=parsed["user_id"], department_id=parsed["department_id"])
+    return {"records": records}

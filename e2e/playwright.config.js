@@ -21,7 +21,7 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: 'node src/server.js',
+      command: 'python -m app.server',
       cwd: path.join(repoRoot, 'backend'),
       url: 'http://localhost:3000/api/health',
       reuseExistingServer: !process.env.CI,

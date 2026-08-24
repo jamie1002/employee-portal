@@ -1,0 +1,63 @@
+"""≒ Node 版 attendance.lateBoundary.test.js。SPEC §9.3 必測邊界：遲到判定。"""
+from datetime import datetime, timezone
+
+from freezegun import freeze_time
+
+from app.services.attendance import judge_status
+
+TIMEZONE = "Asia/Taipei"
+DEFAULT_SETTINGS = {"work_start_time": "09:00:00", "grace_period_minutes": 10}
+
+
+def taipei_time(hms: str) -> datetime:
+    return datetime.fromisoformat(f"2026-03-04T{hms}+08:00")
+
+
+def test_normal_early():
+    assert judge_status(taipei_time("08:30:00"), DEFAULT_SETTINGS, TIMEZONE) == "normal"
+
+
+def test_normal_within_grace():
+    assert judge_status(taipei_time("09:05:00"), DEFAULT_SETTINGS, TIMEZONE) == "normal"
+
+
+def test_normal_exactly_at_deadline():
+    assert judge_status(taipei_time("09:10:00"), DEFAULT_SETTINGS, TIMEZONE) == "normal"
+
+
+def test_late_one_second_after_deadline():
+    assert judge_status(taipei_time("09:10:01"), DEFAULT_SETTINGS, TIMEZONE) == "late"
+
+
+def test_zero_grace_period():
+    no_grace = {"work_start_time": "09:00:00", "grace_period_minutes": 0}
+    assert judge_status(taipei_time("09:00:00"), no_grace, TIMEZONE) == "normal"
+    assert judge_status(taipei_time("09:00:01"), no_grace, TIMEZONE) == "late"
+
+
+async def _login(client, email, password):
+    res = await client.post("/auth/login", json={"email": email, "password": password})
+    return res.json()["token"]
+
+
+async def test_settings_change_takes_effect_immediately(client):
+    """管理者將寬限由 10 改為 0 後打卡 → 判定使用新設定（不使用快取）。"""
+    with freeze_time("2026-03-04T01:05:00+00:00"):  # 台北 09:05:00
+        employee_token = await _login(client, "employee@demo.com", "Employee123!")
+        first = await client.post(
+            "/attendance/punch-in", headers={"Authorization": f"Bearer {employee_token}"}
+        )
+        assert first.json()["attendance"]["status"] == "normal"
+
+        admin_token = await _login(client, "admin@demo.com", "Admin123!")
+        await client.put(
+            "/settings",
+            headers={"Authorization": f"Bearer {admin_token}"},
+            json={"work_start_time": "09:00", "work_end_time": "18:00", "grace_period_minutes": 0},
+        )
+
+        manager_token = await _login(client, "manager@demo.com", "Manager123!")
+        second = await client.post(
+            "/attendance/punch-in", headers={"Authorization": f"Bearer {manager_token}"}
+        )
+        assert second.json()["attendance"]["status"] == "late"

@@ -25,9 +25,9 @@
 
 ```
 employee-portal/
-├── backend/          Express API（routes → controllers → services → repositories）
+├── backend/          FastAPI API（routers → services → repositories，v1.3 由 Node/Express 轉譯）
 ├── frontend/         React + Vite SPA
-├── db/               migration、seed 與 db/scripts（migrate.js／seed.js／reset.js）
+├── db/               migration、seed（跑腳本改為 backend/app/db_scripts/*.py）
 ├── e2e/               Playwright 端對端測試
 ├── .github/workflows/ GitHub Actions CI
 ├── render.yaml        後端（Render）部署設定
@@ -35,16 +35,19 @@ employee-portal/
 └── docker-compose.yml  本機開發與測試用 PostgreSQL
 ```
 
-以 npm workspaces 管理 `backend`、`frontend` 兩個子套件，根目錄 `package.json` 提供跨套件的
-`dev` / `test` / `db:*` 指令。
+前端仍以 npm workspace 管理；後端自 v1.3 起改為獨立的 Python 專案（`backend/requirements.txt`），
+根目錄 `package.json` 的 `dev` / `test` / `db:*` 指令改為呼叫對應的 Python 模組。
 
 ### 技術棧
 
-- **後端**：Node.js、Express 5、`pg`（原生 SQL，無 ORM）、Zod（驗證）、`jsonwebtoken`、`bcryptjs`、
-  `pino`（結構化日誌）、`nodemailer`（容錯發信）。
+- **後端**：Python 3.12、FastAPI、`asyncpg`（原生 SQL，無 ORM）、Pydantic（驗證）、`PyJWT`、
+  `bcrypt`、`structlog`（結構化日誌）、`aiosmtplib`（容錯發信）、`APScheduler`（曠職自動標記／
+  展示資料閒置重置排程）。v1.2 前為 Node.js + Express 5，v1.3 轉譯為 FastAPI，API contract（路徑、
+  方法、request/response 格式、狀態碼）維持不變，前端與 Playwright e2e 皆不需改動斷言。
 - **前端**：React 19、Vite、React Router 7、Tailwind CSS、axios。
 - **資料庫**：PostgreSQL 16，`btree_gist` 延伸模組供場地預約的排除約束使用。
-- **測試**：Vitest（後端／前端單元與整合測試）、Playwright（端對端測試）。
+- **測試**：pytest（後端單元與整合測試，`httpx.AsyncClient` 打 API）、Vitest（前端）、
+  Playwright（端對端測試）。
 
 ### 部署拓撲
 
@@ -55,7 +58,7 @@ employee-portal/
 Vercel（frontend，靜態 SPA）
     │  fetch /api/*
     ▼
-Render（backend，Express API，免費方案會冷啟動）
+Render（backend，FastAPI API，免費方案會冷啟動）
     │
     ▼
 Neon.tech（PostgreSQL，Serverless）
@@ -73,8 +76,9 @@ docker compose up -d
 # 2. 複製環境變數範例並視需要調整
 cp .env.example .env
 
-# 3. 安裝相依套件（根目錄，npm workspaces 會一併安裝 backend / frontend）
+# 3. 安裝相依套件（前端經 npm workspace；後端為獨立 Python 環境）
 npm install
+pip install -r backend/requirements.txt
 
 # 4. 執行資料庫遷移與種子資料
 npm run db:migrate
@@ -100,12 +104,13 @@ npm run dev
 **已知代價**：`localStorage` 可被 JS 讀取，站台若有 XSS 則 token 可能外洩；緩解方式是不使用
 `dangerouslySetInnerHTML`、依賴 React 預設的輸出轉義。這是有意識的取捨，不是疏忽。
 
-### `bcryptjs` 而非 `bcrypt`
+### 密碼雜湊：Python `bcrypt`
 
-`bcrypt` 是原生模組，需要 `node-gyp` 編譯，在 Windows 開發環境與部分雲端建置環境（如 Render 的
-免費方案建置容器）容易因缺少編譯工具鏈而安裝失敗。`bcryptjs` 是純 JavaScript 實作，無需編譯、
-跨平台行為一致，代價是雜湊速度略慢於原生模組——對本專案的使用者規模（展示用途，非高併發登入）
-這個差異可忽略，換來的是「在任何人的機器上 `npm install` 都能成功」的可靠性。
+v1.2（Node 版）用 `bcryptjs` 而非 `bcrypt`，理由是 `bcrypt` 的原生模組需要 `node-gyp` 編譯，容易
+在缺少工具鏈的環境安裝失敗。v1.3 轉譯為 Python 後改用官方 `bcrypt` 套件——它同樣是原生擴充，但
+針對常見平台（Linux/macOS/Windows、x86_64/arm64）皆提供預編譯 wheel，`pip install` 不需要本機
+編譯工具鏈，因此沒有 Node 版 `bcrypt` 在 Windows／部分雲端建置容器上會遇到的安裝失敗問題，
+salt rounds 沿用相同的 10。
 
 ### 場地預約採用資料庫排除約束
 
@@ -125,9 +130,9 @@ npm run dev
 
 ### 時區處理策略
 
-原則是「存 UTC、算用台北、顯示用台北」（見 `backend/src/utils/datetime.js`）：資料庫一律以
+原則是「存 UTC、算用台北、顯示用台北」（見 `backend/app/utils/datetime_utils.py`）：資料庫一律以
 `TIMESTAMPTZ`（UTC）儲存；任何「今天是哪一天」「是否遲到」等業務判斷，一律先透過集中的時區工具
-（`getBusinessDate()` / `toTaipei()`，內部使用 `Intl.DateTimeFormat` 搭配 `APP_TIMEZONE`，預設
+（`get_business_date()` / `to_taipei()`，內部使用 `zoneinfo.ZoneInfo` 搭配 `APP_TIMEZONE`，預設
 `Asia/Taipei`）換算至台北時區再判斷，不使用伺服器本地時間或硬編碼時區字串。前端顯示時同樣統一
 轉換為台北時區格式化。
 
@@ -146,7 +151,7 @@ admin，一律回 400（`SINGLE_ADMIN_ONLY`）；同時保留「最後一位管�
 ### 彈性工時的工時與加班計算
 
 `work_hours` 只反映「正常工時」，超過的部分一律不自動計入，需要另外送加班申請經審核才算數
-（見 `attendance.service.js` 的 `calculateWorkHours()`）。核心規則：
+（見 `backend/app/services/attendance.py` 的 `calculate_work_hours()`）。核心規則：
 
 1. **午休固定扣除**：每天 12:00–13:00（台北時區）自動從工時扣除，不論上下班時間為何。
 2. **正常工時結束時間是浮動的，跟著實際上班時間走**：從實際 `punch_in_time` 開始累積「表定工時
@@ -165,7 +170,7 @@ admin，一律回 400（`SINGLE_ADMIN_ONLY`）；同時保留「最後一位管�
 以下項目經評估後**刻意不實作**，原因如下：
 
 - **假別配額自訂**：特別休假／事假／病假／公假的配額公式（勞基法第 38 條與曆年制）寫死在
-  `leaveQuota.service.js` 的純函式中，不開放 `admin` 於後台調整數字。若企業有優於法定基準的
+  `backend/app/services/leave_quota.py` 的純函式中，不開放 `admin` 於後台調整數字。若企業有優於法定基準的
   配額政策，需要修改程式碼，這是刻意的簡化（配額規則本就該以法規為準，不該讓每個 admin 各自
   定義出不一致的基準）。
 - **主管優先預約權限**：`SPEC.md` §3 的權限矩陣提到但未定義具體語意（是插隊？是保留時段？還是
@@ -202,15 +207,15 @@ admin，一律回 400（`SINGLE_ADMIN_ONLY`）；同時保留「最後一位管�
 在**連續閒置超過 `DEMO_RESET_IDLE_MINUTES`（預設 15）分鐘**時自動觸發同一套重置，公開
 展示只有一份共用資料庫，訪客建立的申請單、預約等業務資料會被清空重來——採「閒置才重置」
 而非固定時間間隔，是為了不在某位訪客正在操作時把畫面資料清空，見
-`backend/src/jobs/demoAutoReset.js`。
+`backend/app/jobs/demo_auto_reset.py`。
 
 ## 測試
 
-三層測試共用同一套 migration／seed／resetDatabase helper（`backend/tests/helpers/db.js`、
-`db/scripts/*.js`），本機與 CI 執行方式完全一致。
+三層測試共用同一套 migration／seed／reset_database helper（`backend/tests/helpers/db.py`、
+`backend/app/db_scripts/*.py`），本機與 CI 執行方式完全一致。
 
 ```bash
-# 後端：Vitest（單元＋整合測試，含 supertest 打 API）
+# 後端：pytest（單元＋整合測試，httpx.AsyncClient 直接打 ASGI app）
 npm run test:backend
 
 # 前端：Vitest ＋ @testing-library/react（元件測試）
@@ -237,4 +242,4 @@ npm test
 - **資料庫（Neon.tech）**：連線字串自動偵測是否為本機以啟用 SSL，詳見
   `db/migrations/README.md`。
 - 正式環境（`NODE_ENV=production`）若 `CORS_ORIGINS` 未設定或為萬用字元 `*`，應用程式啟動時
-  會直接終止，避免以不安全的設定上線（見 `backend/src/config/env.js`）。
+  會直接終止，避免以不安全的設定上線（見 `backend/app/config/settings.py`）。

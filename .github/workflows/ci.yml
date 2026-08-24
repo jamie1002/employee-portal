@@ -59,8 +59,18 @@ jobs:
           node-version: 20
           cache: npm
 
-      - name: 安裝相依套件
+      - name: 設定 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: 安裝 Node 相依套件
         run: npm ci
+
+      - name: 安裝 Python 相依套件
+        run: pip install -r backend/requirements.txt
 
       # 與本機開發完全相同的指令與同一套測試 helper，不另寫第二份初始化流程（見 design 決策 4）
       - name: 執行資料庫遷移
@@ -69,7 +79,7 @@ jobs:
       - name: 寫入種子資料
         run: npm run db:seed
 
-      - name: 後端測試（Vitest）
+      - name: 後端測試（pytest）
         run: npm run test:backend
 
       - name: 前端測試（Vitest）

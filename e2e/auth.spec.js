@@ -3,7 +3,7 @@ import { test, expect } from '@playwright/test';
 // 對應 SPEC.md §9.2 驗收情境 1：首次登入改密碼。
 //
 // 三組展示帳號（admin/manager/employee@demo.com）固定 is_first_login=false 且密碼
-// 不可變更（見 backend/src/services/auth.service.js 的 DEMO_ACCOUNT_EMAILS 鎖定），
+// 不可變更（見 backend/app/services/auth.py 的 DEMO_ACCOUNT_EMAILS 鎖定），
 // 一鍵代入按鈕會直接登入，不再強制走改密碼流程——訪客體驗此功能改為「登入後自行
 // 建立一個新員工帳號」，因此本檔改用 admin 在 beforeAll 建立的一個全新員工帳號測試，
 // 而非展示帳號本身。用 test.describe.serial 依序執行，因為後面的測試依賴前面測試
