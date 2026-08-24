@@ -7,6 +7,8 @@ from app.repositories import department as department_repository
 from app.repositories import user as user_repository
 from app.services.mailer import build_account_created_mail, send_mail
 from app.utils.app_error import AppError
+from app.utils.clock import get_virtual_now
+from app.utils.datetime_utils import to_taipei
 from app.utils.password import hash_password
 
 EMAIL_CONFLICT_MESSAGE = "此電子郵件已被使用"
@@ -48,8 +50,11 @@ async def create_user(name: str, email: str, role: str, department_id: int | Non
     await _assert_single_admin_slot(role, None)
 
     password_hash = await hash_password(password)
+    # employee_no 的年份跟著展示虛擬時鐘走（見批次三 #19/#22），而非伺服器的真實年份，
+    # 否則展示時鐘撥到別的年份時，當場新增的員工編號年份會跟畫面上的「現在」對不起來。
+    employee_no_year = to_taipei(await get_virtual_now()).year
     try:
-        user = await user_repository.create(name, email, password_hash, role, department_id)
+        user = await user_repository.create(name, email, password_hash, role, department_id, employee_no_year)
     except asyncpg.UniqueViolationError:
         raise AppError(409, EMAIL_CONFLICT_MESSAGE, "EMAIL_ALREADY_EXISTS") from None
 

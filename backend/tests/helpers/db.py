@@ -7,6 +7,7 @@ import asyncpg
 
 from app.config.db import init_connection, resolve_ssl
 from app.config.settings import settings
+from app.db_scripts.backfill_history import run_backfill
 from app.services.demo_seed import build_seed_sql
 
 _MIGRATIONS_DIR = Path(__file__).resolve().parents[3] / "db" / "migrations"
@@ -69,6 +70,9 @@ async def reset_database() -> None:
     pool = await _get_test_pool()
     async with pool.acquire() as conn:
         await conn.execute(_cached_seed_sql)
+        # 與 demo_seed.run_seed() 同一套流程（見批次三 #20），只是這裡重用已快取的
+        # seed SQL 字串而非每次測試都重新跑一次 bcrypt 雜湊，避免拖慢整個測試套件。
+        await run_backfill(conn)
 
 
 async def close_test_db() -> None:

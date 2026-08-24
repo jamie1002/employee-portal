@@ -14,6 +14,9 @@ from app.utils.logger import logger
 
 CHECK_INTERVAL_SECONDS = 5 * 60
 
+# 刻意使用真實時間（time.monotonic()）而非虛擬時鐘（見批次三 #19 app/utils/clock.py）：
+# 這裡量的是「距離上一個真人動作過了多少真實時間」，虛擬時鐘一旦被訪客調到上限就會停在
+# CLAMP_MAX 不再前進，若改用虛擬時間閒置判斷永遠不會超過門檻，重置機制會直接失效。
 _last_activity_at = time.monotonic()
 
 

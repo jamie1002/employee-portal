@@ -1,5 +1,5 @@
 """≒ Node 版 validators/attendance.schema.js。"""
-from app.schemas.common import parse_optional_date_str, parse_optional_positive_int, validation_error
+from app.schemas.common import parse_date_str, parse_optional_date_str, parse_optional_positive_int, validation_error
 
 
 def parse_my_attendance_query(params: dict) -> dict:
@@ -29,3 +29,13 @@ def parse_company_attendance_query(params: dict) -> dict:
     user_id = parse_optional_positive_int(params.get("user_id"), "user_id 格式不正確")
     department_id = parse_optional_positive_int(params.get("department_id"), "department_id 格式不正確")
     return {"user_id": user_id, "department_id": department_id}
+
+
+def parse_attendance_changes_query(params: dict) -> dict:
+    start_date = parse_date_str(params, "start_date")
+    end_date = parse_date_str(params, "end_date")
+    user_id = parse_optional_positive_int(params.get("user_id"), "user_id 格式不正確")
+    department_id = parse_optional_positive_int(params.get("department_id"), "department_id 格式不正確")
+    if end_date < start_date:
+        raise validation_error("end_date 不得早於 start_date")
+    return {"start_date": start_date, "end_date": end_date, "user_id": user_id, "department_id": department_id}

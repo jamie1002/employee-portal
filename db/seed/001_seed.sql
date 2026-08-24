@@ -26,6 +26,18 @@ INSERT INTO system_settings (id, work_start_time, work_end_time, grace_period_mi
 VALUES (1, '09:00', '18:00', 10);
 
 -- ------------------------------------------------------------------------
+-- 展示用虛擬時鐘（見批次三 #19）：demo_clock 刻意不在上方 TRUNCATE 清單內
+-- （它是恆為單列的設定表，不是「業務資料」），故用 UPSERT 而非 INSERT，每次
+-- 重置展示資料都會把偏移量重設回預設值 2026-08-24 09:00（Asia/Taipei）。
+-- ------------------------------------------------------------------------
+INSERT INTO demo_clock (id, real_anchor, virtual_anchor)
+VALUES (1, now(), (TIMESTAMP '2026-08-24 09:00:00') AT TIME ZONE 'Asia/Taipei')
+ON CONFLICT (id) DO UPDATE SET
+  real_anchor = EXCLUDED.real_anchor,
+  virtual_anchor = EXCLUDED.virtual_anchor,
+  updated_at = now();
+
+-- ------------------------------------------------------------------------
 -- 部門（先建立、manager_id 稍後回填）
 -- ------------------------------------------------------------------------
 INSERT INTO departments (id, name) VALUES
@@ -39,17 +51,25 @@ INSERT INTO departments (id, name) VALUES
 -- 三組展示帳號固定為 is_first_login = false：帳密須與 README 公告的值一致、
 -- 任何訪客都能直接登入不被導向改密碼頁，改密碼流程改由「建立新員工帳號」體驗
 -- （見 backend/src/services/auth.service.js 的 DEMO_ACCOUNT_EMAILS 鎖定，密碼亦不可經 API 變更）。
--- 到職日刻意用 CURRENT_DATE 相對回推（而非寫死日期），讓 demo 不論何時重置都能正確
--- 展示特休依年資分級的效果；另外新增 1 位主管、4 位員工，同樣錯開到職日。
-INSERT INTO users (id, name, email, password_hash, role, department_id, is_first_login, hire_date, extension_number) VALUES
-  (1, '系統管理者',   'admin@demo.com',    '__ADMIN_HASH__',    'admin',    NULL, false, (CURRENT_DATE - INTERVAL '5 years')::date,   '1000'),
-  (2, '部門主管',     'manager@demo.com',  '__MANAGER_HASH__',  'manager',  1,    false, (CURRENT_DATE - INTERVAL '4 years')::date,   '1001'),
-  (3, '一般員工',     'employee@demo.com', '__EMPLOYEE_HASH__', 'employee', 1,    false, (CURRENT_DATE - INTERVAL '18 months')::date, '2000'),
-  (4, '行政部主管',   'manager2@demo.com', '__NEWHIRE_HASH__',  'manager',  2,    true,  (CURRENT_DATE - INTERVAL '3 years')::date,   '1002'),
-  (5, '資訊部員工A',  'staff1@demo.com',   '__NEWHIRE_HASH__',  'employee', 1,    true,  (CURRENT_DATE - INTERVAL '8 months')::date,  '2001'),
-  (6, '資訊部員工B',  'staff2@demo.com',   '__NEWHIRE_HASH__',  'employee', 1,    true,  (CURRENT_DATE - INTERVAL '30 months')::date, '2002'),
-  (7, '行政部員工A',  'staff3@demo.com',   '__NEWHIRE_HASH__',  'employee', 2,    true,  (CURRENT_DATE - INTERVAL '6 years')::date,   '3001'),
-  (8, '行政部員工B',  'staff4@demo.com',   '__NEWHIRE_HASH__',  'employee', 2,    true,  CURRENT_DATE,                                 NULL);
+-- 到職日相對於展示用虛擬時鐘的預設「今天」（2026-08-24，見批次三 #19）回推，而非用
+-- 資料庫的 CURRENT_DATE：demo_clock 每次重置都會回到這個固定日期，種子資料的年資
+-- 級距（決定特休天數）才會是穩定、可預期的展示效果，不受實際重置當下的真實日期影響。
+-- 另外新增 1 位主管、4 位員工，同樣錯開到職日。
+-- employee_no 固定寫死（而非用 employee_no_seq 動態取號）：展示種子資料每次重置都
+-- TRUNCATE 後重新 INSERT，若改用 nextval() 序號會跟著累加、每次重置編號都不一樣，
+-- 展示效果就不穩定（見批次三 #20 歷史回填用固定亂數種子的同一考量）。
+INSERT INTO users (id, name, email, password_hash, role, department_id, is_first_login, hire_date, extension_number, employee_no) VALUES
+  (1, '系統管理者',   'admin@demo.com',    '__ADMIN_HASH__',    'admin',    NULL, false, (DATE '2026-08-24' - INTERVAL '5 years')::date,   '1000', 'EMP2026001'),
+  (2, '部門主管',     'manager@demo.com',  '__MANAGER_HASH__',  'manager',  1,    false, (DATE '2026-08-24' - INTERVAL '4 years')::date,   '1001', 'EMP2026002'),
+  (3, '一般員工',     'employee@demo.com', '__EMPLOYEE_HASH__', 'employee', 1,    false, (DATE '2026-08-24' - INTERVAL '18 months')::date, '2000', 'EMP2026003'),
+  (4, '行政部主管',   'manager2@demo.com', '__NEWHIRE_HASH__',  'manager',  2,    true,  (DATE '2026-08-24' - INTERVAL '3 years')::date,   '1002', 'EMP2026004'),
+  (5, '資訊部員工A',  'staff1@demo.com',   '__NEWHIRE_HASH__',  'employee', 1,    true,  (DATE '2026-08-24' - INTERVAL '8 months')::date,  '2001', 'EMP2026005'),
+  (6, '資訊部員工B',  'staff2@demo.com',   '__NEWHIRE_HASH__',  'employee', 1,    true,  (DATE '2026-08-24' - INTERVAL '30 months')::date, '2002', 'EMP2026006'),
+  (7, '行政部員工A',  'staff3@demo.com',   '__NEWHIRE_HASH__',  'employee', 2,    true,  (DATE '2026-08-24' - INTERVAL '6 years')::date,   '3001', 'EMP2026007'),
+  (8, '行政部員工B',  'staff4@demo.com',   '__NEWHIRE_HASH__',  'employee', 2,    true,  DATE '2026-08-24',                                 NULL,   'EMP2026008');
+
+-- 種子資料寫死 8 個編號後，序列必須手動接續，否則之後新增使用者從 1 起算會撞號。
+SELECT setval('employee_no_seq', 8);
 
 -- 回填兩個部門各自的主管
 UPDATE departments SET manager_id = 2 WHERE id = 1;
@@ -104,7 +124,7 @@ SELECT
   (d::date + TIME '18:10:00') AT TIME ZONE 'Asia/Taipei',
   'normal',
   __NORMAL_WORK_HOURS__
-FROM generate_series(CURRENT_DATE - INTERVAL '13 days', CURRENT_DATE - INTERVAL '1 day', INTERVAL '1 day') AS d
+FROM generate_series(DATE '2026-08-24' - INTERVAL '13 days', DATE '2026-08-24' - INTERVAL '1 day', INTERVAL '1 day') AS d
 WHERE EXTRACT(ISODOW FROM d) < 6;
 
 -- 覆蓋其中一天為遲到示範
@@ -121,14 +141,14 @@ WHERE user_id = 3
 -- 示範申請單：補打卡 / 請假 / 加班（各狀態皆有樣本）
 -- ------------------------------------------------------------------------
 -- 日期一律改用「往前／往後數第 N 個工作日」而非「往前／往後數 N 天」：後者若剛好落在
--- 週六日（如 2026-08-24 重置時 CURRENT_DATE - 8 天會落在週日 8/16），示範資料的補打卡
+-- 週六日（如 2026-08-24 重置時 DATE '2026-08-24' - 8 天會落在週日 8/16），示範資料的補打卡
 -- 目標日期會是非工作日，補打卡申請單上看起來就很奇怪（見 v1.3 批次二 #13）。
--- workdays_past／workdays_future 各自算出 CURRENT_DATE 前後 60 天內、排除週六日與
+-- workdays_past／workdays_future 各自算出 DATE '2026-08-24' 前後 60 天內、排除週六日與
 -- holidays 表的工作日清單，供下方以 OFFSET 取第 N 個（0-indexed，故第 N 個工作日用
 -- OFFSET N-1）。
 WITH workdays_past AS (
   SELECT d::date AS workday, ROW_NUMBER() OVER (ORDER BY d DESC) AS rn
-  FROM generate_series(CURRENT_DATE - 60, CURRENT_DATE - 1, INTERVAL '1 day') AS d
+  FROM generate_series(DATE '2026-08-24' - 60, DATE '2026-08-24' - 1, INTERVAL '1 day') AS d
   WHERE EXTRACT(ISODOW FROM d) < 6
     AND NOT EXISTS (SELECT 1 FROM holidays h WHERE h.holiday_date = d::date)
 )
@@ -145,12 +165,12 @@ FROM workdays_past WHERE rn = 8;
 
 WITH workdays_past AS (
   SELECT d::date AS workday, ROW_NUMBER() OVER (ORDER BY d DESC) AS rn
-  FROM generate_series(CURRENT_DATE - 60, CURRENT_DATE - 1, INTERVAL '1 day') AS d
+  FROM generate_series(DATE '2026-08-24' - 60, DATE '2026-08-24' - 1, INTERVAL '1 day') AS d
   WHERE EXTRACT(ISODOW FROM d) < 6
     AND NOT EXISTS (SELECT 1 FROM holidays h WHERE h.holiday_date = d::date)
 ), workdays_future AS (
   SELECT d::date AS workday, ROW_NUMBER() OVER (ORDER BY d ASC) AS rn
-  FROM generate_series(CURRENT_DATE + 1, CURRENT_DATE + 60, INTERVAL '1 day') AS d
+  FROM generate_series(DATE '2026-08-24' + 1, DATE '2026-08-24' + 60, INTERVAL '1 day') AS d
   WHERE EXTRACT(ISODOW FROM d) < 6
     AND NOT EXISTS (SELECT 1 FROM holidays h WHERE h.holiday_date = d::date)
 )
@@ -169,7 +189,7 @@ FROM workdays_past WHERE rn = 10;
 
 WITH workdays_past AS (
   SELECT d::date AS workday, ROW_NUMBER() OVER (ORDER BY d DESC) AS rn
-  FROM generate_series(CURRENT_DATE - 60, CURRENT_DATE - 1, INTERVAL '1 day') AS d
+  FROM generate_series(DATE '2026-08-24' - 60, DATE '2026-08-24' - 1, INTERVAL '1 day') AS d
   WHERE EXTRACT(ISODOW FROM d) < 6
     AND NOT EXISTS (SELECT 1 FROM holidays h WHERE h.holiday_date = d::date)
 )
@@ -186,10 +206,10 @@ FROM workdays_past WHERE rn = 2;
 INSERT INTO room_bookings (room_id, user_id, title, start_time, end_time, status)
 VALUES
   (1, 2, '部門週會',
-   (CURRENT_DATE + INTERVAL '1 day' + TIME '10:00:00') AT TIME ZONE 'Asia/Taipei',
-   (CURRENT_DATE + INTERVAL '1 day' + TIME '11:00:00') AT TIME ZONE 'Asia/Taipei',
+   (DATE '2026-08-24' + INTERVAL '1 day' + TIME '10:00:00') AT TIME ZONE 'Asia/Taipei',
+   (DATE '2026-08-24' + INTERVAL '1 day' + TIME '11:00:00') AT TIME ZONE 'Asia/Taipei',
    'confirmed'),
   (2, 3, '客戶討論',
-   (CURRENT_DATE + INTERVAL '2 days' + TIME '14:00:00') AT TIME ZONE 'Asia/Taipei',
-   (CURRENT_DATE + INTERVAL '2 days' + TIME '15:00:00') AT TIME ZONE 'Asia/Taipei',
+   (DATE '2026-08-24' + INTERVAL '2 days' + TIME '14:00:00') AT TIME ZONE 'Asia/Taipei',
+   (DATE '2026-08-24' + INTERVAL '2 days' + TIME '15:00:00') AT TIME ZONE 'Asia/Taipei',
    'confirmed');

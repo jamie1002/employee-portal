@@ -1,6 +1,7 @@
 """≒ Node 版 services/overtimeRequest.service.js。"""
 from app.repositories import request as request_repository
 from app.services.leave_hours import calculate_overtime_hours
+from app.utils.clock import get_virtual_now
 
 TABLE = "overtime_requests"
 
@@ -16,6 +17,7 @@ async def create(user_id: int, start_time, end_time, reason: str) -> dict:
             "end_time": end_time,
             "hours": hours,
             "reason": reason,
+            "created_at": await get_virtual_now(),
         },
     )
 

@@ -1,5 +1,8 @@
 """≒ Node 版 absentAutoMark.test.js。"""
+from datetime import datetime, timezone
+
 from app.jobs.absent_auto_mark import run_absent_auto_mark
+from app.utils.clock import set_virtual_now
 from app.utils.pg_types import pg_date
 
 
@@ -66,3 +69,26 @@ async def test_idempotent_rerun_does_not_error_or_duplicate(client, db):
     second_count = await run_absent_auto_mark()
     assert second_count == 0
     assert first_count >= 0
+
+
+async def test_uses_virtual_today_not_real_current_date(client, db):
+    """批次三 #19：判斷「今天」須用 get_virtual_now()，而非 SQL 的 CURRENT_DATE
+    （資料庫伺服器的真實日期）。展示虛擬時鐘預設為 2026-08-24 09:00，此時 2026-08-24
+    本身是「今天」尚未結束，不該被標記曠職；把虛擬時鐘撥到 2026-08-30 之後，
+    2026-08-24（週一，工作日）就變成「過去」的日期，才應該被標記曠職。
+    """
+    target_date = pg_date("2026-08-24")
+    await db.execute("DELETE FROM attendances WHERE user_id = 3 AND punch_date = $1", target_date)
+
+    await run_absent_auto_mark()
+    still_empty = await db.fetchrow(
+        "SELECT status FROM attendances WHERE user_id = 3 AND punch_date = $1", target_date
+    )
+    assert still_empty is None
+
+    await set_virtual_now(datetime(2026, 8, 30, 1, 0, tzinfo=timezone.utc))
+    await run_absent_auto_mark()
+
+    check = await db.fetchrow("SELECT status FROM attendances WHERE user_id = 3 AND punch_date = $1", target_date)
+    assert check is not None
+    assert check["status"] == "absent"

@@ -54,6 +54,43 @@ async def find_by_date(date: str, room_id: int | None = None, status: str | None
     return [dict(r) for r in rows]
 
 
+async def find_all_in_range(
+    start_date=None, end_date=None, room_id: int | None = None, department_id: int | None = None
+) -> list[dict]:
+    """供匯出模組使用（批次三 #21）：日期區間 + 場地 + 借用人部門篩選，公司範圍。
+    department_id 篩的是借用人所屬部門，非場地本身（場地不分部門）。
+    """
+    conditions = []
+    params: list = []
+
+    if start_date:
+        params.append(pg_date(start_date))
+        conditions.append(f"(rb.start_time AT TIME ZONE 'Asia/Taipei')::date >= ${len(params)}::date")
+    if end_date:
+        params.append(pg_date(end_date))
+        conditions.append(f"(rb.start_time AT TIME ZONE 'Asia/Taipei')::date <= ${len(params)}::date")
+    if room_id:
+        params.append(room_id)
+        conditions.append(f"rb.room_id = ${len(params)}")
+    if department_id:
+        params.append(department_id)
+        conditions.append(f"u.department_id = ${len(params)}")
+
+    where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+
+    rows = await query(
+        f"""SELECT rb.id, rb.room_id, r.name AS room_name, rb.user_id, u.name AS booked_by_name,
+                   rb.title, rb.start_time, rb.end_time, rb.status
+            FROM room_bookings rb
+            JOIN rooms r ON r.id = rb.room_id
+            JOIN users u ON u.id = rb.user_id
+            {where_clause}
+            ORDER BY rb.start_time DESC""",
+        *params,
+    )
+    return [dict(r) for r in rows]
+
+
 async def create(room_id: int, user_id: int, title: str, start_time, end_time, conn=None) -> dict:
     rows = await _run(
         conn,

@@ -7,6 +7,7 @@ from app.services.attendance import calculate_work_hours, judge_status
 from app.services.workday import is_workday
 from app.config.settings import settings
 from app.utils.app_error import AppError
+from app.utils.clock import get_virtual_now
 from app.utils.pg_types import pg_date
 
 TABLE = "punch_requests"
@@ -30,6 +31,7 @@ async def create(user_id: int, punch_type: str, target_date: str, requested_in_t
             "requested_in_time": requested_in_time,
             "requested_out_time": requested_out_time,
             "reason": reason,
+            "created_at": await get_virtual_now(),
         },
     )
 
@@ -66,6 +68,7 @@ async def on_approve(conn, request: dict) -> dict:
         merged_in_time, merged_out_time, request["target_date"], work_settings, settings.APP_TIMEZONE, workday
     )
 
+    now = await get_virtual_now(conn=conn)
     return await attendance_repository.upsert_attendance(
         request["user_id"],
         request["target_date"],
@@ -73,6 +76,7 @@ async def on_approve(conn, request: dict) -> dict:
         request.get("requested_out_time"),
         status,
         work_hours,
+        now,
         merge=True,
         conn=conn,
     )

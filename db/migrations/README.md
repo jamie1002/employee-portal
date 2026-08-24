@@ -1,9 +1,10 @@
 # 對 Neon.tech 執行 Migration 與 Seed
 
-本專案的 migration／seed 腳本（`db/scripts/migrate.js`、`db/scripts/seed.js`）以連線字串是否指向
-`localhost` / `127.0.0.1` / Docker 服務名稱 `postgres` 判斷是否為本機資料庫，非本機一律自動啟用
-`ssl: { rejectUnauthorized: false }`（見 `backend/src/config/db.js`、`db/scripts/migrate.js` 的
-`resolveSsl()`），因此對 Neon 執行時**不需要額外設定**，只要 `DATABASE_URL` 指向 Neon 即可。
+本專案的 migration／seed 腳本（`backend/app/db_scripts/migrate.py`、`backend/app/db_scripts/seed.py`，
+v1.3 由 Node.js 轉譯為 Python，行為不變）以連線字串是否指向 `localhost` / `127.0.0.1` / Docker
+服務名稱 `postgres` 判斷是否為本機資料庫，非本機一律自動啟用 SSL（見
+`backend/app/config/db.py` 的 `resolve_ssl()`），因此對 Neon 執行時**不需要額外設定**，只要
+`DATABASE_URL` 指向 Neon 即可。
 
 ## 1. 建立 Neon 專案與連線字串
 
@@ -26,13 +27,13 @@ npm run db:seed
 ```
 
 兩個指令與本機 Docker 資料庫共用完全相同的腳本（見 design 決策 4：CI 與本機共用同一套
-migration／seed helper），差異僅在於連線字串指向 Neon、且 SSL 由 `resolveSsl()` 自動偵測啟用。
+migration／seed helper），差異僅在於連線字串指向 Neon、且 SSL 由 `resolve_ssl()` 自動偵測啟用。
 
 ## 3. SSL 注意事項
 
-- `db.js` 與 `db/scripts/*.js` 的 `resolveSsl()` 皆以 `/localhost|127\.0\.0\.1|@postgres[:/]/`
-  判斷是否為本機資料庫；只要 `DATABASE_URL` 的主機名稱包含 `neon.tech`，即會落入「非本機」分支，
-  自動帶上 `ssl: { rejectUnauthorized: false }`。
+- `backend/app/config/db.py` 的 `resolve_ssl()` 以連線字串是否含 `localhost`／`127.0.0.1`／
+  `@postgres[:/]` 判斷是否為本機資料庫；只要 `DATABASE_URL` 的主機名稱包含 `neon.tech`，即會
+  落入「非本機」分支，自動啟用 SSL。
 - Neon 要求連線加密，若連線字串遺漏 `?sslmode=require`，部分用戶端仍可能因平台差異連線失敗；
   建議連線字串**明確附上** `?sslmode=require`，與自動偵測的 `ssl` 設定雙重保險。
 - `001_init.sql` 開頭的 `CREATE EXTENSION IF NOT EXISTS btree_gist;` 需要資料庫使用者具備

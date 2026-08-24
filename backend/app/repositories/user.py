@@ -4,7 +4,7 @@ from app.utils.pg_types import pg_date
 
 # 明確列出欄位、永不選取 password_hash，供回傳給 API 呼叫端的查詢共用。
 PUBLIC_USER_COLUMNS = """
-  u.id, u.name, u.email, u.role, u.department_id, d.name AS department_name,
+  u.id, u.employee_no, u.name, u.email, u.role, u.department_id, d.name AS department_name,
   u.is_first_login, u.extension_number, to_char(u.hire_date, 'YYYY-MM-DD') AS hire_date,
   u.created_at, u.updated_at
 """
@@ -73,12 +73,15 @@ async def find_public_by_id(user_id: int) -> dict | None:
     return dict(rows[0]) if rows else None
 
 
-async def create(name: str, email: str, password_hash: str, role: str, department_id: int | None) -> dict:
+async def create(name: str, email: str, password_hash: str, role: str, department_id: int | None, employee_no_year: int) -> dict:
+    """employee_no 在同一個 INSERT 內用 nextval('employee_no_seq') 產生（批次三 #22），
+    不拆成「先查詢下一號、再組字串」兩步，避免併發新增使用者時序號被搶走或重複。
+    """
     rows = await query(
-        """INSERT INTO users (name, email, password_hash, role, department_id, is_first_login)
-           VALUES ($1, $2, $3, $4, $5, true)
+        """INSERT INTO users (name, email, password_hash, role, department_id, is_first_login, employee_no)
+           VALUES ($1, $2, $3, $4, $5, true, 'EMP' || $6 || lpad(nextval('employee_no_seq')::text, 3, '0'))
            RETURNING id""",
-        name, email, password_hash, role, department_id,
+        name, email, password_hash, role, department_id, str(employee_no_year),
     )
     return await find_public_by_id(rows[0]["id"])
 

@@ -7,6 +7,7 @@ from app.repositories import settings as settings_repository
 from app.services.attendance import daily_work_hours
 from app.services.leave_hours import calculate_leave_hours, calculate_leave_hours_by_day
 from app.utils.app_error import AppError
+from app.utils.clock import get_virtual_now
 from app.utils.datetime_utils import to_taipei
 
 TABLE = "leave_requests"
@@ -39,6 +40,7 @@ async def create(user_id: int, leave_type: str, start_time, end_time, reason: st
             "end_time": end_time,
             "hours": hours,
             "reason": reason,
+            "created_at": await get_virtual_now(),
         },
     )
 
@@ -72,6 +74,7 @@ async def on_approve(conn, request: dict) -> None:
     by_day = calculate_leave_hours_by_day(request["start_time"], request["end_time"], work_settings, tz, holiday_dates)
     full_day_threshold = daily_work_hours(work_settings)
 
+    now = await get_virtual_now(conn=conn)
     for date_str, hours in by_day.items():
         if hours + 1e-9 < full_day_threshold:
             continue  # 半天假等部分時段請假：不觸碰當天出勤紀錄。
@@ -84,6 +87,7 @@ async def on_approve(conn, request: dict) -> None:
             None,
             "on_leave",
             rounded_hours,
+            now,
             merge=True,
             conn=conn,
         )

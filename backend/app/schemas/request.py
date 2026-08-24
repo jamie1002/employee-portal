@@ -18,7 +18,10 @@ def _is_half_hour_aligned(moment) -> bool:
     return to_taipei(moment, settings.APP_TIMEZONE).minute % 30 == 0
 
 
-def parse_create_punch_request(data: dict) -> dict:
+def parse_create_punch_request(data: dict, now) -> dict:
+    """now 由呼叫端（router）傳入 get_virtual_now() 的結果，「不得為未來日期」的判斷才會
+    跟著虛擬時鐘走，而不是抓 datetime.now()（見批次三 #19，app/utils/clock.py）。
+    """
     punch_type = data.get("type")
     if punch_type not in PUNCH_TYPES:
         raise validation_error("type 必須為 in、out 或 both")
@@ -38,7 +41,7 @@ def parse_create_punch_request(data: dict) -> dict:
         if requested_out_time <= requested_in_time:
             raise validation_error("下班時間必須晚於上班時間")
 
-    if target_date > get_business_date(tz=settings.APP_TIMEZONE):
+    if target_date > get_business_date(now, tz=settings.APP_TIMEZONE):
         raise validation_error("補打卡日期不得為未來日期")
 
     return {

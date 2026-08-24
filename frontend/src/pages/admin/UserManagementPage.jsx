@@ -156,6 +156,7 @@ function UserRow({ user, departments, canManage, onUpdated, onDeleted }) {
   if (isEditing) {
     return (
       <tr className="border-b border-border-subtle">
+        <td className="px-4 py-2 text-text-secondary">{user.employee_no ?? '—'}</td>
         <td className="px-4 py-2">
           <input
             value={form.name}
@@ -237,6 +238,7 @@ function UserRow({ user, departments, canManage, onUpdated, onDeleted }) {
 
   return (
     <tr className="border-b border-border-subtle last:border-0">
+      <td className="px-4 py-3 text-text-secondary">{user.employee_no ?? '—'}</td>
       <td className="px-4 py-3 text-text-primary">{user.name}</td>
       <td className="px-4 py-3 text-text-secondary">{user.email}</td>
       <td className="px-4 py-3 text-text-secondary">{ROLE_LABEL[user.role] ?? user.role}</td>
@@ -399,6 +401,7 @@ function UserManagementContent() {
         <table className="w-full text-left text-sm">
           <thead>
             <tr className="border-b border-border-subtle text-text-muted">
+              <th className="px-4 py-3">員工編號</th>
               <th className="px-4 py-3">姓名</th>
               <th className="px-4 py-3">電子郵件</th>
               <th className="px-4 py-3">職位</th>

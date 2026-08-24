@@ -2,6 +2,7 @@ import { NavLink, Outlet } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import { RoleGate } from './RoleGate.jsx';
 import { DemoResetButton } from './DemoResetButton.jsx';
+import { DemoClockControl } from './DemoClockControl.jsx';
 
 const ROLE_LABEL = {
   admin: '系統管理者',
@@ -23,6 +24,8 @@ const NAV_ITEMS = [
   { to: '/admin/holidays', label: '國定假日', roles: ['admin'] },
   { to: '/admin/attendance', label: '全公司出勤', roles: ['admin'] },
   { to: '/admin/settings', label: '系統設定', roles: ['admin'] },
+  { to: '/admin/schema', label: '資料庫結構', roles: ['admin'] },
+  { to: '/admin/exports', label: '匯出報表', roles: ['admin', 'manager'] },
 ];
 
 export function AppShell() {
@@ -53,21 +56,24 @@ export function AppShell() {
       </aside>
 
       <div className="flex flex-1 flex-col">
-        <header className="flex items-center justify-end gap-3 border-b border-border-subtle bg-surface-900 px-6 py-3">
-          <RoleGate roles={['admin']}>
-            <DemoResetButton />
-          </RoleGate>
-          <span className="text-sm text-text-primary">{user.name}</span>
-          <span className="rounded-full border border-accent-500 px-2 py-0.5 text-xs text-accent-400">
-            {ROLE_LABEL[user.role]}
-          </span>
-          <button
-            type="button"
-            onClick={logout}
-            className="text-sm text-text-secondary hover:text-status-danger"
-          >
-            登出
-          </button>
+        <header className="flex items-center justify-between gap-3 border-b border-border-subtle bg-surface-900 px-6 py-3">
+          <DemoClockControl />
+          <div className="flex items-center gap-3">
+            <RoleGate roles={['admin']}>
+              <DemoResetButton />
+            </RoleGate>
+            <span className="text-sm text-text-primary">{user.name}</span>
+            <span className="rounded-full border border-accent-500 px-2 py-0.5 text-xs text-accent-400">
+              {ROLE_LABEL[user.role]}
+            </span>
+            <button
+              type="button"
+              onClick={logout}
+              className="text-sm text-text-secondary hover:text-status-danger"
+            >
+              登出
+            </button>
+          </div>
         </header>
 
         <main className="flex-1 p-6">

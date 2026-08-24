@@ -61,7 +61,11 @@ function CompanyAttendanceContent() {
       {isLoading ? (
         <div className="glass-panel rounded-xl p-8 text-center text-text-secondary">載入中...</div>
       ) : (
-        <AttendanceTable records={records} showUser />
+        <AttendanceTable
+          records={records}
+          showUser
+          filters={{ user_id: userId || undefined, department_id: departmentId || undefined }}
+        />
       )}
     </div>
   );

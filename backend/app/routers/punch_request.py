@@ -6,6 +6,7 @@ from app.schemas.request import parse_create_punch_request, parse_request_query
 from app.services import punch_request as punch_request_service
 from app.services import request_review as request_review_service
 from app.utils.app_error import AppError
+from app.utils.clock import get_virtual_now
 
 router = APIRouter()
 TABLE = "punch_requests"
@@ -13,7 +14,7 @@ TABLE = "punch_requests"
 
 @router.post("/punch-requests", status_code=201)
 async def create(payload: dict = Body(default={}), current_user: dict = Depends(get_current_user)):
-    data = parse_create_punch_request(payload)
+    data = parse_create_punch_request(payload, await get_virtual_now())
     request = await punch_request_service.create(
         current_user["id"],
         data["type"],

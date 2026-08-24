@@ -232,3 +232,45 @@ async def test_non_admin_department_maintenance_forbidden(client):
         "/departments", headers={"Authorization": f"Bearer {token}"}, json={"name": "不允許", "manager_id": None}
     )
     assert res.status_code == 403
+
+
+async def test_new_user_gets_auto_generated_employee_no(client):
+    """批次三 #22：employee_no 不接受前端傳入，由後端在 INSERT 當下自動產生。"""
+    token = await _login(client, "admin@demo.com", "Admin123!")
+    res = await client.post(
+        "/users", headers={"Authorization": f"Bearer {token}"},
+        json={
+            "name": "新員工", "email": "empno1@demo.com", "role": "employee", "department_id": 1,
+            "password": "Staff1234!", "employee_no": "HACKED999",
+        },
+    )
+    assert res.status_code == 201
+    assert res.json()["user"]["employee_no"] != "HACKED999"
+    assert res.json()["user"]["employee_no"].startswith("EMP")
+
+
+async def test_employee_no_increments_and_is_unique(client):
+    token = await _login(client, "admin@demo.com", "Admin123!")
+    first = await client.post(
+        "/users", headers={"Authorization": f"Bearer {token}"},
+        json={"name": "員工A", "email": "empno2@demo.com", "role": "employee", "department_id": 1, "password": "Staff1234!"},
+    )
+    second = await client.post(
+        "/users", headers={"Authorization": f"Bearer {token}"},
+        json={"name": "員工B", "email": "empno3@demo.com", "role": "employee", "department_id": 1, "password": "Staff1234!"},
+    )
+    assert first.status_code == 201 and second.status_code == 201
+    first_no = first.json()["user"]["employee_no"]
+    second_no = second.json()["user"]["employee_no"]
+    assert first_no != second_no
+    assert int(second_no[-3:]) == int(first_no[-3:]) + 1
+
+
+async def test_seed_users_have_stable_employee_no(client):
+    """展示種子資料的 employee_no 固定寫死在 001_seed.sql，每次重置都保持穩定（不因
+    展示資料重置次數而變動，見批次三 #20/#22 對「展示效果需可預期」的共同要求）。"""
+    token = await _login(client, "admin@demo.com", "Admin123!")
+    res = await client.get("/users", headers={"Authorization": f"Bearer {token}"})
+    by_id = {u["id"]: u["employee_no"] for u in res.json()["users"]}
+    assert by_id[1] == "EMP2026001"
+    assert by_id[3] == "EMP2026003"

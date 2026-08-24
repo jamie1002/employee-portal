@@ -50,12 +50,15 @@ async def test_time_and_date_column_types(db):
 
 
 async def test_duplicate_attendance_same_day_raises_unique_violation(db):
+    # 批次三 #20 的歷史回填涵蓋 5/1~8/23，這兩天可能已有回填資料，故插入前都先清空，
+    # 避免撞到既有列而非測試真正要驗證的唯一性約束本身。
     await db.execute("DELETE FROM attendances WHERE user_id = 3 AND punch_date = $1", pg_date("2026-06-01"))
     await db.execute("INSERT INTO attendances (user_id, punch_date) VALUES (3, $1)", pg_date("2026-06-01"))
 
     with pytest.raises(asyncpg.UniqueViolationError):
         await db.execute("INSERT INTO attendances (user_id, punch_date) VALUES (3, $1)", pg_date("2026-06-01"))
 
+    await db.execute("DELETE FROM attendances WHERE user_id = 3 AND punch_date = $1", pg_date("2026-06-02"))
     await db.execute("INSERT INTO attendances (user_id, punch_date) VALUES (3, $1)", pg_date("2026-06-02"))
     check = await db.fetch("SELECT id FROM attendances WHERE user_id = 3 AND punch_date IN ($1, $2)", pg_date("2026-06-01"), pg_date("2026-06-02"))
     assert len(check) == 2

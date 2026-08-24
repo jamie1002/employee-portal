@@ -18,6 +18,8 @@ import { ReviewCenterPage } from './pages/review/ReviewCenterPage.jsx';
 import { VenueBookingPage } from './pages/VenueBookingPage.jsx';
 import { UserManagementPage } from './pages/admin/UserManagementPage.jsx';
 import { DepartmentPage } from './pages/admin/DepartmentPage.jsx';
+import { SchemaPage } from './pages/admin/SchemaPage.jsx';
+import { ExportPage } from './pages/admin/ExportPage.jsx';
 
 export function AppRoutes() {
   return (
@@ -49,6 +51,15 @@ export function AppRoutes() {
           <Route path="/admin/holidays" element={<HolidayManagementPage />} />
           <Route path="/admin/employees" element={<UserManagementPage />} />
           <Route path="/admin/departments" element={<DepartmentPage />} />
+          <Route path="/admin/schema" element={<SchemaPage />} />
+          <Route
+            path="/admin/exports"
+            element={
+              <RoleGate roles={['admin', 'manager']}>
+                <ExportPage />
+              </RoleGate>
+            }
+          />
         </Route>
       </Route>
 

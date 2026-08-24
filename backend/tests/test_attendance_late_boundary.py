@@ -1,9 +1,8 @@
 """≒ Node 版 attendance.lateBoundary.test.js。SPEC §9.3 必測邊界：遲到判定。"""
 from datetime import datetime, timezone
 
-from freezegun import freeze_time
-
 from app.services.attendance import judge_status
+from app.utils.clock import set_virtual_now
 
 TIMEZONE = "Asia/Taipei"
 DEFAULT_SETTINGS = {"work_start_time": "09:00:00", "grace_period_minutes": 10}
@@ -41,23 +40,28 @@ async def _login(client, email, password):
 
 
 async def test_settings_change_takes_effect_immediately(client):
-    """管理者將寬限由 10 改為 0 後打卡 → 判定使用新設定（不使用快取）。"""
-    with freeze_time("2026-03-04T01:05:00+00:00"):  # 台北 09:05:00
-        employee_token = await _login(client, "employee@demo.com", "Employee123!")
-        first = await client.post(
-            "/attendance/punch-in", headers={"Authorization": f"Bearer {employee_token}"}
-        )
-        assert first.json()["attendance"]["status"] == "normal"
+    """管理者將寬限由 10 改為 0 後打卡 → 判定使用新設定（不使用快取）。
 
-        admin_token = await _login(client, "admin@demo.com", "Admin123!")
-        await client.put(
-            "/settings",
-            headers={"Authorization": f"Bearer {admin_token}"},
-            json={"work_start_time": "09:00", "work_end_time": "18:00", "grace_period_minutes": 0},
-        )
+    打卡時間戳一律經 get_virtual_now()（見批次三 #19），已不再受 freeze_time 影響，
+    改用 set_virtual_now() 把展示虛擬時鐘直接撥到 2026-08-24（週一）09:05 台北時間。
+    """
+    await set_virtual_now(datetime(2026, 8, 24, 1, 5, tzinfo=timezone.utc))
 
-        manager_token = await _login(client, "manager@demo.com", "Manager123!")
-        second = await client.post(
-            "/attendance/punch-in", headers={"Authorization": f"Bearer {manager_token}"}
-        )
-        assert second.json()["attendance"]["status"] == "late"
+    employee_token = await _login(client, "employee@demo.com", "Employee123!")
+    first = await client.post(
+        "/attendance/punch-in", headers={"Authorization": f"Bearer {employee_token}"}
+    )
+    assert first.json()["attendance"]["status"] == "normal"
+
+    admin_token = await _login(client, "admin@demo.com", "Admin123!")
+    await client.put(
+        "/settings",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        json={"work_start_time": "09:00", "work_end_time": "18:00", "grace_period_minutes": 0},
+    )
+
+    manager_token = await _login(client, "manager@demo.com", "Manager123!")
+    second = await client.post(
+        "/attendance/punch-in", headers={"Authorization": f"Bearer {manager_token}"}
+    )
+    assert second.json()["attendance"]["status"] == "late"

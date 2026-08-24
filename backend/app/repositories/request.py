@@ -115,15 +115,17 @@ async def find_pending(table: str, reviewer: dict) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-async def update_review(table: str, request_id: int, status: str, reviewer_id: int, review_note: str | None, conn=None) -> dict:
-    """呼叫端須在交易內呼叫，確保與同一交易內其餘查詢一致提交或回滾。"""
+async def update_review(table: str, request_id: int, status: str, reviewer_id: int, review_note: str | None, reviewed_at, conn=None) -> dict:
+    """呼叫端須在交易內呼叫，確保與同一交易內其餘查詢一致提交或回滾。
+    reviewed_at 由呼叫端傳入 get_virtual_now() 算出的值，不倚賴 SQL 的 now()（見批次三 #19）。
+    """
     _assert_valid_table(table)
     rows = await _run(
         conn,
         f"""UPDATE {table}
-            SET status = $1, reviewer_id = $2, review_note = $3, reviewed_at = now()
-            WHERE id = $4
+            SET status = $1, reviewer_id = $2, review_note = $3, reviewed_at = $4
+            WHERE id = $5
             RETURNING {_returning_columns(table)}""",
-        status, reviewer_id, review_note, request_id,
+        status, reviewer_id, review_note, reviewed_at, request_id,
     )
     return dict(rows[0])

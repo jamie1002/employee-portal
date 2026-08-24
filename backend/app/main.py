@@ -18,10 +18,12 @@ from app.jobs.demo_auto_reset import (
 from app.middleware.errors import register_exception_handlers
 from app.middleware.security_headers import SecurityHeadersMiddleware
 from app.routers import (
+    admin_schema,
     attendance,
     auth,
     demo,
     department,
+    export,
     health,
     holiday,
     leave_quota,
@@ -33,6 +35,7 @@ from app.routers import (
     settings as settings_router,
     user,
 )
+from app.utils.clock import reset_request_scoped_cache
 from app.utils.json_response import CustomJSONResponse, patch_datetime_encoding
 from app.utils.logger import logger
 
@@ -89,6 +92,8 @@ async def _track_activity(request: Request, call_next):
     # 排除 /api/health：雲端平台會定期打健康檢查，若計入活動時間，展示資料的閒置重置永遠不會觸發。
     if request.url.path != "/api/health":
         mark_activity()
+    # 每個請求開始時清空虛擬時鐘的請求範圍快取（見 utils/clock.py），確保這是「新的一次」計算。
+    reset_request_scoped_cache()
     return await call_next(request)
 
 
@@ -104,5 +109,7 @@ app.include_router(room_booking.router, prefix="/api")
 app.include_router(user.router, prefix="/api")
 app.include_router(department.router, prefix="/api")
 app.include_router(demo.router, prefix="/api")
+app.include_router(export.router, prefix="/api")
 app.include_router(holiday.router, prefix="/api")
 app.include_router(leave_quota.router, prefix="/api")
+app.include_router(admin_schema.router, prefix="/api")

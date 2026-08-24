@@ -8,6 +8,7 @@ from typing import Awaitable, Callable
 from app.config.db import with_transaction
 from app.repositories import request as request_repository
 from app.utils.app_error import AppError
+from app.utils.clock import get_virtual_now
 
 
 async def review_request(
@@ -36,8 +37,9 @@ async def review_request(
             raise AppError(403, "僅能審核所屬部門成員的申請", "FORBIDDEN")
 
         status = "approved" if action == "approve" else "rejected"
+        reviewed_at = await get_virtual_now(conn=conn)
         updated = await request_repository.update_review(
-            table, request_id, status, reviewer["id"], (review_note or "").strip() or None, conn=conn
+            table, request_id, status, reviewer["id"], (review_note or "").strip() or None, reviewed_at, conn=conn
         )
 
         if action == "approve" and on_approve:

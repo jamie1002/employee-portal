@@ -66,7 +66,7 @@ async def count_by_user(user_id: int, start_date=None, end_date=None) -> int:
     return rows[0]["count"]
 
 
-async def find_all(user_id=None, department_id=None) -> list[dict]:
+async def find_all(user_id=None, department_id=None, start_date=None, end_date=None) -> list[dict]:
     conditions = []
     params: list = []
 
@@ -76,6 +76,12 @@ async def find_all(user_id=None, department_id=None) -> list[dict]:
     if department_id:
         params.append(department_id)
         conditions.append(f"u.department_id = ${len(params)}")
+    if start_date:
+        params.append(pg_date(start_date))
+        conditions.append(f"a.punch_date >= ${len(params)}")
+    if end_date:
+        params.append(pg_date(end_date))
+        conditions.append(f"a.punch_date <= ${len(params)}")
 
     where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
 
@@ -93,6 +99,47 @@ async def find_all(user_id=None, department_id=None) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+async def find_changes(user_ids: list[int], start_date: str, end_date: str) -> list[dict]:
+    """批次三 #18：出勤異動顯示——UNION 補打卡與請假兩張申請單，供前端依
+    (user_id, 日期) 分組呈現「原始出勤狀態 + 相關申請單時間軸」。決策：不新增稽核表，
+    因為目前沒有繞過申請單直接覆蓋 attendances 的路徑，每筆異動都能從這兩張申請表
+    完整回推（見 Phase 0 偵查、README 技術決策）。
+    """
+    rows = await query(
+        f"""
+        SELECT 'punch_request' AS source, pr.id AS request_id, pr.user_id,
+               to_char(pr.target_date, 'YYYY-MM-DD') AS start_date,
+               to_char(pr.target_date, 'YYYY-MM-DD') AS end_date,
+               pr.status, pr.created_at AS submitted_at, pr.reviewed_at, pr.review_note,
+               reviewer.name AS reviewer_name,
+               pr.type AS punch_type, pr.requested_in_time, pr.requested_out_time,
+               NULL::text AS leave_type, NULL::numeric AS hours, pr.reason
+        FROM punch_requests pr
+        LEFT JOIN users reviewer ON reviewer.id = pr.reviewer_id
+        WHERE pr.user_id = ANY($1::int[]) AND pr.target_date >= $2 AND pr.target_date <= $3
+
+        UNION ALL
+
+        SELECT 'leave_request' AS source, lr.id AS request_id, lr.user_id,
+               to_char((lr.start_time AT TIME ZONE 'Asia/Taipei')::date, 'YYYY-MM-DD') AS start_date,
+               to_char((lr.end_time AT TIME ZONE 'Asia/Taipei')::date, 'YYYY-MM-DD') AS end_date,
+               lr.status, lr.created_at AS submitted_at, lr.reviewed_at, lr.review_note,
+               reviewer.name AS reviewer_name,
+               NULL::text AS punch_type, NULL::timestamptz AS requested_in_time, NULL::timestamptz AS requested_out_time,
+               lr.leave_type, lr.hours, lr.reason
+        FROM leave_requests lr
+        LEFT JOIN users reviewer ON reviewer.id = lr.reviewer_id
+        WHERE lr.user_id = ANY($1::int[])
+          AND (lr.start_time AT TIME ZONE 'Asia/Taipei')::date <= $3
+          AND (lr.end_time AT TIME ZONE 'Asia/Taipei')::date >= $2
+
+        ORDER BY submitted_at DESC
+        """,
+        user_ids, pg_date(start_date), pg_date(end_date),
+    )
+    return [dict(r) for r in rows]
+
+
 async def upsert_attendance(
     user_id: int,
     punch_date: str,
@@ -100,28 +147,33 @@ async def upsert_attendance(
     punch_out_time,
     status: str,
     work_hours,
+    now,
     merge: bool = False,
     conn=None,
 ) -> dict:
     """單一入口負責寫入出勤紀錄。merge=False（punchIn/punchOut）先查再 INSERT/UPDATE；
     merge=True（補打卡核准）用 INSERT ... ON CONFLICT DO UPDATE + COALESCE 保留未指定的既有時間欄位，
     status/work_hours 無條件覆蓋（見 Node 版註解 design 決策 1、4）。
+
+    `now` 由呼叫端傳入 get_virtual_now() 算出的值，明確寫入 created_at／updated_at，
+    不倚賴資料庫端的 DEFAULT now() 或 updated_at 觸發器（兩者都不知道展示用虛擬時鐘的
+    偏移量，見批次三 #19；attendances 的 updated_at 觸發器已在 migration 005 拆除）。
     """
     punch_date_native = pg_date(punch_date)
 
     if merge:
         rows = await _run(
             conn,
-            f"""INSERT INTO attendances (user_id, punch_date, punch_in_time, punch_out_time, status, work_hours)
-                VALUES ($1, $2, $3, $4, $5, $6)
+            f"""INSERT INTO attendances (user_id, punch_date, punch_in_time, punch_out_time, status, work_hours, created_at, updated_at)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
                 ON CONFLICT (user_id, punch_date) DO UPDATE SET
                   punch_in_time  = COALESCE(EXCLUDED.punch_in_time,  attendances.punch_in_time),
                   punch_out_time = COALESCE(EXCLUDED.punch_out_time, attendances.punch_out_time),
                   status         = EXCLUDED.status,
                   work_hours     = EXCLUDED.work_hours,
-                  updated_at     = now()
+                  updated_at     = $7
                 RETURNING {ATTENDANCE_COLUMNS}""",
-            user_id, punch_date_native, punch_in_time, punch_out_time, status, work_hours,
+            user_id, punch_date_native, punch_in_time, punch_out_time, status, work_hours, now,
         )
         return dict(rows[0])
 
@@ -131,18 +183,18 @@ async def upsert_attendance(
         rows = await _run(
             conn,
             f"""UPDATE attendances
-                SET punch_in_time = $1, punch_out_time = $2, status = $3, work_hours = $4, updated_at = now()
-                WHERE id = $5
+                SET punch_in_time = $1, punch_out_time = $2, status = $3, work_hours = $4, updated_at = $5
+                WHERE id = $6
                 RETURNING {ATTENDANCE_COLUMNS}""",
-            punch_in_time, punch_out_time, status, work_hours, existing[0]["id"],
+            punch_in_time, punch_out_time, status, work_hours, now, existing[0]["id"],
         )
         return dict(rows[0])
 
     rows = await _run(
         conn,
-        f"""INSERT INTO attendances (user_id, punch_date, punch_in_time, punch_out_time, status, work_hours)
-            VALUES ($1, $2, $3, $4, $5, $6)
+        f"""INSERT INTO attendances (user_id, punch_date, punch_in_time, punch_out_time, status, work_hours, created_at, updated_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
             RETURNING {ATTENDANCE_COLUMNS}""",
-        user_id, punch_date_native, punch_in_time, punch_out_time, status, work_hours,
+        user_id, punch_date_native, punch_in_time, punch_out_time, status, work_hours, now,
     )
     return dict(rows[0])

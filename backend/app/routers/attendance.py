@@ -2,8 +2,13 @@
 from fastapi import APIRouter, Depends, Request
 
 from app.middleware.auth import get_current_user, require_roles
-from app.schemas.attendance import parse_company_attendance_query, parse_my_attendance_query
+from app.schemas.attendance import (
+    parse_attendance_changes_query,
+    parse_company_attendance_query,
+    parse_my_attendance_query,
+)
 from app.services import attendance as attendance_service
+from app.services import attendance_changes as attendance_changes_service
 
 router = APIRouter()
 
@@ -51,3 +56,14 @@ async def get_all(request: Request, current_user: dict = Depends(require_roles("
     parsed = parse_company_attendance_query(dict(request.query_params))
     records = await attendance_service.get_all(user_id=parsed["user_id"], department_id=parsed["department_id"])
     return {"records": records}
+
+
+# 出勤異動顯示（批次三 #18）：本人一律可查自己；admin 全公司；manager 限同部門
+# （權限判斷集中在 attendance_changes_service，這裡不用 require_roles 卡角色）。
+@router.get("/attendance/changes", status_code=200)
+async def get_changes(request: Request, current_user: dict = Depends(get_current_user)):
+    parsed = parse_attendance_changes_query(dict(request.query_params))
+    changes = await attendance_changes_service.get_changes(
+        current_user, parsed["user_id"], parsed["department_id"], parsed["start_date"], parsed["end_date"]
+    )
+    return {"changes": changes}

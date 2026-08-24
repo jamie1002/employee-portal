@@ -4,6 +4,7 @@ from pathlib import Path
 
 import bcrypt
 
+from app.db_scripts.backfill_history import run_backfill
 from app.services.attendance import calculate_work_hours
 
 _SEED_FILE = Path(__file__).resolve().parents[3] / "db" / "seed" / "001_seed.sql"
@@ -53,3 +54,6 @@ async def build_seed_sql() -> str:
 async def run_seed(conn) -> None:
     seed_sql = await build_seed_sql()
     await conn.execute(seed_sql)
+    # 批次三 #20：歷史出勤回填，必須併入這裡而非獨立腳本，否則每次重置都會被上面的
+    # TRUNCATE 清空（見 backfill_history.py 開頭說明）。
+    await run_backfill(conn)
