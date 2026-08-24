@@ -165,19 +165,27 @@ describe('資料庫 Schema', () => {
     );
   });
 
-  it('種子資料：三組展示帳號、系統設定、場地、部門主管關聯皆正確', async () => {
+  it('種子資料：展示帳號、系統設定、場地、部門主管關聯皆正確', async () => {
     const users = await testPool.query(
       `SELECT email, role, is_first_login, password_hash, department_id FROM users ORDER BY id`
     );
-    expect(users.rows).toHaveLength(3);
+    expect(users.rows).toHaveLength(8);
     expect(users.rows.map((u) => u.email)).toEqual([
       'admin@demo.com',
       'manager@demo.com',
       'employee@demo.com',
+      'manager2@demo.com',
+      'staff1@demo.com',
+      'staff2@demo.com',
+      'staff3@demo.com',
+      'staff4@demo.com',
     ]);
+
+    const DEMO_ACCOUNT_EMAILS = new Set(['admin@demo.com', 'manager@demo.com', 'employee@demo.com']);
     for (const u of users.rows) {
-      // 三組展示帳號固定為 is_first_login = false，讓一鍵代入按鈕能直接登入（見 SPEC.md §7）
-      expect(u.is_first_login).toBe(false);
+      // 三組固定展示帳號 is_first_login = false，讓一鍵代入按鈕能直接登入（見 SPEC.md §7）；
+      // 其餘新增的示範員工是一般建立的帳號，維持預設 true，走正常首次登入改密碼流程。
+      expect(u.is_first_login).toBe(!DEMO_ACCOUNT_EMAILS.has(u.email));
       expect(u.password_hash).toMatch(/^\$2[aby]\$/);
     }
 

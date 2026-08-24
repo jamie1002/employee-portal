@@ -10,4 +10,5 @@ export const BUSINESS_TABLES = [
   'users',
   'departments',
   'system_settings',
+  'holidays',
 ];

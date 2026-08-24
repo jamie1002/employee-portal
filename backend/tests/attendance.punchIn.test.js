@@ -98,6 +98,40 @@ describe('POST /api/attendance/punch-in', () => {
     expect(res.body.attendance.punch_date).toBe('2026-03-04');
   });
 
+  it('週末打卡（非工作日）→ status 為 holiday_work，回應含 is_workday: false', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-03-07T01:00:00.000Z')); // 台北 2026-03-07 09:00，週六
+
+    const token = await loginAndGetToken('employee@demo.com', 'Employee123!');
+    const res = await request(app).post('/api/attendance/punch-in').set('Authorization', `Bearer ${token}`);
+
+    expect(res.status).toBe(201);
+    expect(res.body.attendance.status).toBe('holiday_work');
+    expect(res.body.attendance.is_workday).toBe(false);
+  });
+
+  it('種子資料的國定假日（2026-05-01 勞動節，週五）打卡 → status 為 holiday_work', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-05-01T01:00:00.000Z')); // 台北 2026-05-01 09:00
+
+    const token = await loginAndGetToken('employee@demo.com', 'Employee123!');
+    const res = await request(app).post('/api/attendance/punch-in').set('Authorization', `Bearer ${token}`);
+
+    expect(res.status).toBe(201);
+    expect(res.body.attendance.status).toBe('holiday_work');
+    expect(res.body.attendance.is_workday).toBe(false);
+  });
+
+  it('平日打卡 → 回應含 is_workday: true', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-03-04T01:00:00.000Z')); // 台北 2026-03-04 09:00，週三
+
+    const token = await loginAndGetToken('employee@demo.com', 'Employee123!');
+    const res = await request(app).post('/api/attendance/punch-in').set('Authorization', `Bearer ${token}`);
+
+    expect(res.body.attendance.is_workday).toBe(true);
+  });
+
   it('punch_date 與 (now() AT TIME ZONE Asia/Taipei)::date 一致', async () => {
     const token = await loginAndGetToken('employee@demo.com', 'Employee123!');
     const res = await request(app).post('/api/attendance/punch-in').set('Authorization', `Bearer ${token}`);

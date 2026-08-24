@@ -15,7 +15,8 @@ TRUNCATE TABLE
   rooms,
   users,
   departments,
-  system_settings
+  system_settings,
+  holidays
 RESTART IDENTITY CASCADE;
 
 -- ------------------------------------------------------------------------
@@ -32,18 +33,27 @@ INSERT INTO departments (id, name) VALUES
   (2, '行政部');
 
 -- ------------------------------------------------------------------------
--- 使用者（密碼雜湊由 __ADMIN_HASH__ / __MANAGER_HASH__ / __EMPLOYEE_HASH__ 佔位，seed.js 會替換）
+-- 使用者（密碼雜湊由 __ADMIN_HASH__ / __MANAGER_HASH__ / __EMPLOYEE_HASH__ / __NEWHIRE_HASH__
+-- 佔位，demoSeed.js 的 buildSeedSql() 會替換）
 -- ------------------------------------------------------------------------
 -- 三組展示帳號固定為 is_first_login = false：帳密須與 README 公告的值一致、
 -- 任何訪客都能直接登入不被導向改密碼頁，改密碼流程改由「建立新員工帳號」體驗
 -- （見 backend/src/services/auth.service.js 的 DEMO_ACCOUNT_EMAILS 鎖定，密碼亦不可經 API 變更）。
-INSERT INTO users (id, name, email, password_hash, role, department_id, is_first_login) VALUES
-  (1, '系統管理者', 'admin@demo.com',    '__ADMIN_HASH__',    'admin',    NULL, false),
-  (2, '部門主管',   'manager@demo.com',  '__MANAGER_HASH__',  'manager',  1,    false),
-  (3, '一般員工',   'employee@demo.com', '__EMPLOYEE_HASH__', 'employee', 1,    false);
+-- 到職日刻意用 CURRENT_DATE 相對回推（而非寫死日期），讓 demo 不論何時重置都能正確
+-- 展示特休依年資分級的效果；另外新增 1 位主管、4 位員工，同樣錯開到職日。
+INSERT INTO users (id, name, email, password_hash, role, department_id, is_first_login, hire_date, extension_number) VALUES
+  (1, '系統管理者',   'admin@demo.com',    '__ADMIN_HASH__',    'admin',    NULL, false, (CURRENT_DATE - INTERVAL '5 years')::date,   '1000'),
+  (2, '部門主管',     'manager@demo.com',  '__MANAGER_HASH__',  'manager',  1,    false, (CURRENT_DATE - INTERVAL '4 years')::date,   '1001'),
+  (3, '一般員工',     'employee@demo.com', '__EMPLOYEE_HASH__', 'employee', 1,    false, (CURRENT_DATE - INTERVAL '18 months')::date, '2000'),
+  (4, '行政部主管',   'manager2@demo.com', '__NEWHIRE_HASH__',  'manager',  2,    true,  (CURRENT_DATE - INTERVAL '3 years')::date,   '1002'),
+  (5, '資訊部員工A',  'staff1@demo.com',   '__NEWHIRE_HASH__',  'employee', 1,    true,  (CURRENT_DATE - INTERVAL '8 months')::date,  '2001'),
+  (6, '資訊部員工B',  'staff2@demo.com',   '__NEWHIRE_HASH__',  'employee', 1,    true,  (CURRENT_DATE - INTERVAL '30 months')::date, '2002'),
+  (7, '行政部員工A',  'staff3@demo.com',   '__NEWHIRE_HASH__',  'employee', 2,    true,  (CURRENT_DATE - INTERVAL '6 years')::date,   '3001'),
+  (8, '行政部員工B',  'staff4@demo.com',   '__NEWHIRE_HASH__',  'employee', 2,    true,  CURRENT_DATE,                                 NULL);
 
--- 回填資訊部的主管
+-- 回填兩個部門各自的主管
 UPDATE departments SET manager_id = 2 WHERE id = 1;
+UPDATE departments SET manager_id = 4 WHERE id = 2;
 
 SELECT setval('users_id_seq', (SELECT MAX(id) FROM users));
 SELECT setval('departments_id_seq', (SELECT MAX(id) FROM departments));
@@ -60,8 +70,32 @@ INSERT INTO rooms (id, name, capacity, location_info) VALUES
 SELECT setval('rooms_id_seq', (SELECT MAX(id) FROM rooms));
 
 -- ------------------------------------------------------------------------
+-- 國定假日（2026 年，依行政院人事行政總處 115 年辦公日曆表）
+-- 僅寫入 2026 年份，之後年度須由 admin 透過後台管理介面手動新增
+-- （政府年度公告本就需每年更新，寫死在 code 裡反而是更大的技術債）。
+-- ------------------------------------------------------------------------
+INSERT INTO holidays (holiday_date, name) VALUES
+  ('2026-01-01', '元旦'),
+  ('2026-02-16', '春節（除夕）'),
+  ('2026-02-17', '春節（初一）'),
+  ('2026-02-18', '春節（初二）'),
+  ('2026-02-19', '春節（初三）'),
+  ('2026-02-28', '和平紀念日'),
+  ('2026-04-04', '兒童節'),
+  ('2026-04-05', '民族掃墓節'),
+  ('2026-05-01', '勞動節'),
+  ('2026-06-19', '端午節'),
+  ('2026-09-25', '中秋節'),
+  ('2026-09-28', '教師節'),
+  ('2026-10-10', '國慶日'),
+  ('2026-10-25', '台灣光復暨金門古寧頭大捷紀念日'),
+  ('2026-12-25', '行憲紀念日');
+
+-- ------------------------------------------------------------------------
 -- 示範出勤紀錄（近兩週，employee 帳號，含至少一筆遲到）
 -- ------------------------------------------------------------------------
+-- work_hours 由 demoSeed.js 以真正的 calculateWorkHours() 算出後注入（__NORMAL_WORK_HOURS__ /
+-- __LATE_WORK_HOURS__），不手算 literal，確保種子資料永遠跟工時計算規則同步。
 INSERT INTO attendances (user_id, punch_date, punch_in_time, punch_out_time, status, work_hours)
 SELECT
   3,
@@ -69,13 +103,15 @@ SELECT
   (d::date + TIME '09:05:00') AT TIME ZONE 'Asia/Taipei',
   (d::date + TIME '18:10:00') AT TIME ZONE 'Asia/Taipei',
   'normal',
-  9.08
+  __NORMAL_WORK_HOURS__
 FROM generate_series(CURRENT_DATE - INTERVAL '13 days', CURRENT_DATE - INTERVAL '1 day', INTERVAL '1 day') AS d
 WHERE EXTRACT(ISODOW FROM d) < 6;
 
 -- 覆蓋其中一天為遲到示範
 UPDATE attendances
-SET punch_in_time = (punch_date + TIME '09:25:00') AT TIME ZONE 'Asia/Taipei', status = 'late'
+SET punch_in_time = (punch_date + TIME '09:25:00') AT TIME ZONE 'Asia/Taipei',
+    status = 'late',
+    work_hours = __LATE_WORK_HOURS__
 WHERE user_id = 3
   AND punch_date = (
     SELECT MIN(punch_date) FROM attendances WHERE user_id = 3

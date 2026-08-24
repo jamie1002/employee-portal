@@ -14,6 +14,8 @@ import { roomBookingRouter } from './routes/roomBooking.routes.js';
 import { userRouter } from './routes/user.routes.js';
 import { departmentRouter } from './routes/department.routes.js';
 import { demoRouter } from './routes/demo.routes.js';
+import { holidayRouter } from './routes/holiday.routes.js';
+import { leaveQuotaRouter } from './routes/leaveQuota.routes.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { markActivity } from './jobs/demoAutoReset.js';
 
@@ -54,5 +56,7 @@ app.use('/api', roomBookingRouter);
 app.use('/api', userRouter);
 app.use('/api', departmentRouter);
 app.use('/api', demoRouter);
+app.use('/api', holidayRouter);
+app.use('/api', leaveQuotaRouter);
 
 app.use(errorHandler);

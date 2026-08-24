@@ -265,8 +265,10 @@ describe('補打卡核准的出勤覆蓋（SPEC §4.2 重點防線）', () => {
   });
 
   it('補打卡指定的時間與正常打卡相同時間 → 兩者 status 完全相同（共用判定函式）', async () => {
+    // 兩個日期都須為工作日：非工作日一律判定 holiday_work，不會走到 judgeStatus，
+    // 就沒有「共用判定函式」可驗證了（見 2026-02-02、2026-02-03 皆為平日）。
     vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-01-24T01:05:00.000Z')); // Taipei 09:05
+    vi.setSystemTime(new Date('2026-02-02T01:05:00.000Z')); // Taipei 2026-02-02 09:05:00
 
     const normalPunchRes = await request(app)
       .post('/api/attendance/punch-in')
@@ -277,13 +279,13 @@ describe('補打卡核准的出勤覆蓋（SPEC §4.2 重點防線）', () => {
 
     const req = await createPunchRequest(employeeToken, {
       type: 'in',
-      target_date: '2026-01-25',
-      requested_in_time: taipei('2026-01-25T09:05:00'),
+      target_date: '2026-02-03',
+      requested_in_time: taipei('2026-02-03T09:05:00'),
     });
     await approve(managerToken, req.id);
 
     const check = await testPool.query(
-      `SELECT status FROM attendances WHERE user_id = 3 AND punch_date = '2026-01-25'`
+      `SELECT status FROM attendances WHERE user_id = 3 AND punch_date = '2026-02-03'`
     );
     expect(check.rows[0].status).toBe(normalStatus);
   });
@@ -300,7 +302,8 @@ describe('補打卡核准的出勤覆蓋（SPEC §4.2 重點防線）', () => {
     const check = await testPool.query(
       `SELECT work_hours FROM attendances WHERE user_id = 3 AND punch_date = '2026-01-26'`
     );
-    expect(Number(check.rows[0].work_hours)).toBe(9);
+    // 09:00–18:00 扣 1 小時午休 = 8 小時，18:00 剛好等於正常工時結束時間（未超過不封頂）。
+    expect(Number(check.rows[0].work_hours)).toBe(8);
   });
 
   it('核准後僅有單邊時間 → work_hours 為 NULL', async () => {

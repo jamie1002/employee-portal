@@ -92,13 +92,21 @@ export async function findByUser(table, userId, { status } = {}) {
 }
 
 /**
- * 待審清單：manager 限所屬部門、admin 全公司，皆固定排除自己送出的申請
+ * 待審清單：manager 限所屬部門，且固定排除自己送出的申請
  *（見 design 決策 6：在資料源頭排除，避免使用者點進去才收到 403）。
+ * admin 是唯一管理者、沒有代理人可以審核 admin 自己送出的申請，因此 admin 不排除自己
+ * 送出的申請——否則自審豁免（requestReview.service.js）會是死code：admin 永遠看不到
+ * 自己的申請出現在待審清單裡，也就永遠點不到「核准」。
  */
 export async function findPending(table, reviewer) {
   assertValidTable(table);
-  const conditions = [`r.status = 'pending'`, `r.user_id <> $1`];
-  const params = [reviewer.id];
+  const conditions = [`r.status = 'pending'`];
+  const params = [];
+
+  if (reviewer.role !== 'admin') {
+    params.push(reviewer.id);
+    conditions.push(`r.user_id <> $${params.length}`);
+  }
 
   if (reviewer.role === 'manager') {
     params.push(reviewer.department_id);

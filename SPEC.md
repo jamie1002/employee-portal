@@ -1,5 +1,8 @@
 # 專案需求規格書：企業員工管理與出勤系統 (Employee Portal)
 
+> **版本**：v1.2（2026-08-24 修訂）
+> **v1.2 修訂摘要**：出勤紀錄改採彈性工時工時計算（午休扣除、正常工時上限、非工作日識別）、新增曠職自動標記排程、新增假別配額系統（特別休假依勞基法第 38 條到職週年制、其餘依曆年制）、新增國定假日管理、員工資訊全員可查（原員工管理／部門成員頁整合）、系統改為唯一管理者且 admin 豁免自審、補打卡同日禁止重複申請、加班以半小時為單位。詳細對照見文末「附錄 B：v1.2 修訂對照表」。
+>
 > **版本**：v1.1（2026-08-23 修訂）
 > **v1.1 修訂摘要**：鎖定套件版本、bcrypt → bcryptjs、Auth 定案為 Bearer Token、Tailwind v4 CSS-first、補打卡 UPSERT 補上 `COALESCE`、場地衝突新增 DB 層 `EXCLUDE` 約束、全面改用 `TIMESTAMPTZ` 並定義時區規範、新增測試策略章節（§9）。詳細對照見文末「附錄 A：v1.1 修訂對照表」。
 
@@ -68,35 +71,53 @@ employee-portal/
 | 功能模組 | 員工 (Employee) | 主管 (Manager) | 系統管理者 (Admin) |
 | :--- | :--- | :--- | :--- |
 | **上下班打卡** | 僅限本人打卡與紀錄檢視 | 僅限本人打卡與紀錄檢視 | 僅限本人打卡，可檢視全公司紀錄 |
-| **忘記打卡 / 補打卡** | 提出申請、檢視個人進度 | 審核所屬部門同仁申請 | 審核全公司申請、強制覆蓋出勤紀錄 |
-| **請假申請** | 提出申請、查看假況與進度 | 審核所屬部門同仁請假 | 審核全體請假、設定假別與配額 |
-| **加班申請** | 提出申請、查看個人核可時數 | 審核所屬部門同仁加班 | 審核全體加班、匯出報表 |
+| **忘記打卡 / 補打卡** | 提出申請（同日禁止重複）、檢視個人進度 | 審核所屬部門同仁申請 | 審核全公司申請、強制覆蓋出勤紀錄 |
+| **請假申請** | 提出申請、查看假況、進度與假別剩餘量 | 審核所屬部門同仁請假 | 審核全體請假、維護國定假日 |
+| **加班申請** | 提出申請（以半小時為單位）、查看個人核可時數 | 審核所屬部門同仁加班 | 審核全體加班、匯出報表 |
 | **場地借用** | 預約場地、取消個人預約 | 預約場地、優先預約權限 | 預約、修改、強制釋放所有預約時段 |
-| **系統與員工管理** | 無權限 | 檢視部門成員基本資料 | 員工帳號增修刪、部門設定、考勤時間與寬限期設定 |
+| **員工資訊** | 查詢全公司通訊錄（唯讀） | 查詢全公司通訊錄（唯讀） | 員工帳號增修刪、部門設定、考勤時間與寬限期設定、國定假日增刪 |
 
 ### 3.1. 權限實作規範
 
 * **`authenticate` middleware**：解析並驗證 `Authorization: Bearer <token>`，將 `{ id, role, department_id }` 掛載於 `req.user`。缺少或無效 token 一律回 **401**。
 * **`authorize(...roles)` middleware**：角色不符一律回 **403**。
 * **部門範圍檢查**：`manager` 對申請單的審核操作，必須額外驗證「申請人的 `department_id` 等於審核者的 `department_id`」，不符回 **403**。
-* **禁止自審**：任何角色（含 admin）皆**不得審核自己送出的申請單**，違反回 **403**。此規則不在原始需求中，但為基本內控要求。
+* **禁止自審（admin 豁免）**：`manager` 不得審核自己送出的申請單，違反回 **403**；**`admin` 因系統為唯一管理者、無代理人可審核，豁免此限制**，可審核自己送出的申請（見 §3.2）。此規則不在原始需求中，但為基本內控要求。
+* **唯一管理者**：`POST /api/users` 或 `PUT /api/users/:id` 若欲將角色設為 `admin`、且系統已存在其他 `admin`，一律回 **400**（`SINGLE_ADMIN_ONLY`）。
 * **最後一位管理者保護**：`PUT /api/users/:id` 若目標使用者目前是 `admin`、變更後角色不再是 `admin`，且系統當下只剩這一位 `admin`，一律回 **400**（`LAST_ADMIN_PROTECTED`），角色不變更。避免管理者（含改自己）被降級後系統零管理者，導致連 `admin` 專屬功能（重置展示資料、改回角色）都無法執行的死局。此規則同樣不在原始需求中，但為基本內控要求。
+
+### 3.2. 唯一管理者與 admin 自審豁免
+
+本專案定位為單一管理者自行維運，不設代理人、不走多管理者互相制衡的科層設計（見 README「技術決策」）。因此：
+
+* 系統同時只能存在一位 `admin`（§3.1 唯一管理者規則）。
+* `admin` 送出的申請單沒有其他管理者可以審核，故豁免禁止自審限制；待審清單（`GET /*/pending`）對 `admin` 呼叫時**包含自己送出的申請**，否則自審豁免形同虛設（admin 永遠看不到自己的申請出現在清單裡）。
+* `manager` 之上仍有 `admin` 可以處理，維持原本禁止自審規則不變。
 
 ---
 
 ## 4. 核心功能模組規格 (Feature Specifications)
 
 ### 4.1. 上下班打卡 (Attendance)
-* **上班打卡 (Punch In)**：紀錄當前精準時間。系統比對管理員設定之「表定上班時間」與「遲到寬限時間（分鐘）」，自動判定狀態為 `正常` 或 `遲到`。
+* **上班打卡 (Punch In)**：紀錄當前精準時間。系統比對管理員設定之「表定上班時間」與「遲到寬限時間（分鐘）」，自動判定狀態為 `正常` 或 `遲到`；**非工作日（週末或國定假日）打卡一律判定為 `holiday_work`**，不適用遲到判定。
   * **判定邊界明確定義**：設 `deadline = work_start_time + grace_period_minutes`。`punch_in_time <= deadline` 判定為 `normal`；`punch_in_time > deadline` 判定為 `late`。（例：09:00 + 10 分 → 09:10:00 為 `normal`，09:10:01 為 `late`。）
 * **下班打卡 (Punch Out)**：紀錄下班時間，並自動計算當日實際工時，寫入 `attendances.work_hours`（`NUMERIC(5,2)`，四捨五入至小數點後兩位）。
+  * **彈性工時工時計算**（見 README「技術決策」有完整推導）：`work_hours` 只反映「正常工時」，一律扣除 12:00–13:00 午休 1 小時；「正常工時結束時間」從實際 `punch_in_time` 起累積「表定工時 − 1 小時午休」（預設 8 小時），超過的部分不計入 `work_hours`，須另外送加班申請才算數。非工作日沒有正常工時上限，整段扣午休後的在班時間都待認列為加班。
+  * **加班認列起算點**：加班須與正常工時結束時間間隔至少 30 分鐘才能起算（政府規定的加班前休息）；非工作日打卡沒有這個 30 分鐘緩衝，從上班時間本身即視為待認列。
+  * **下班打卡超過 19:00**：前端彈出對話框，請員工說明是「處理私人事務」還是「申請加班」；兩種選擇都會完成下班打卡（出勤紀錄須反映真實下班時間），差別僅在於「申請加班」會接著導向加班申請頁並預填起訖時間。此為固定時鐘門檻，與上述彈性起算點是兩個獨立機制。
 * **限制與防呆**：
   * 同一天同一使用者不可重複點擊同類型打卡，重複呼叫回 **409 Conflict**（**不得**回 500）。
   * 尚未上班打卡即呼叫下班打卡，回 **400 Bad Request**。
   * 打卡狀態即時反映於首頁儀表板。
 
+### 4.1.1 曠職自動標記 (Absent Auto-Mark)
+* 背景排程（伺服器啟動時執行一次，之後每 6 小時重跑）掃描每位使用者「到職日至昨天」、至多回溯 60 天的範圍：若某個工作日完全沒有出勤紀錄、沒有已核准請假涵蓋整天、也沒有待審中的補打卡或請假申請涵蓋整天，寫入一筆 `status='absent'` 的出勤紀錄（`punch_in_time`／`punch_out_time`／`work_hours` 皆為 `NULL`）。
+* 之後若該日補打卡或請假申請經核准，既有的 `ON CONFLICT DO UPDATE` 覆蓋邏輯（見 §4.2）會直接把這筆 `absent` 覆蓋成 `normal`/`late`，兩者天然相容，不需額外處理。
+* 排程用單一 SQL 語句（`ON CONFLICT DO NOTHING`）一次處理全部使用者，具冪等性，重跑無害。
+
 ### 4.2. 補打卡申請 (Retroactive Punch)
 * **申請填寫**：選擇補打卡日期、補打卡類型（`in` 上班卡 / `out` 下班卡 / `both` 上下班同時補）、指定修正時間與申請理由。
+* **同日禁止重複申請**：同一使用者同一 `target_date` 若已存在 `pending` 或 `approved` 的補打卡申請，再次申請一律回 **409 Conflict**（`DUPLICATE_PUNCH_REQUEST`），不論類型是否相同。已被駁回的申請不算，可重新提出。
 * **覆蓋邏輯（關鍵防呆）**：
   * 當補打卡申請經主管/管理員「核准」後，系統必須**直接更新/覆蓋（UPSERT）**該日的出勤紀錄與遲到狀態，不得因主鍵或唯一約束（Unique Constraint）產生 500 資料庫衝突錯誤。
   * **必須使用下列寫法**：
@@ -115,9 +136,9 @@ employee-portal/
   * **交易邊界**：「更新申請單狀態」與「UPSERT 出勤紀錄」兩個動作必須包在**同一個 transaction** 內，任一失敗則全部回滾。
 
 ### 4.3. 請假與加班審核模組 (Leave & Overtime)
-* **請假申請**：支援事假、病假、特別休假、公假。具備「開始時間」與「結束時間」，自動扣除週末並計算請假總時數。
-  * **時數計算演算法**：將請假區間依日切分，僅計入週一至週五；每個工作日僅計算該日 `work_start_time` ~ `work_end_time` 與請假區間的**交集長度**。禁止使用「總時數 ÷ 24 × 8」這類近似算法。
-* **加班申請**：填寫加班起始與結束時段、加班事由，時數為區間長度（不扣週末）。
+* **請假申請**：支援事假、病假、特別休假、公假。具備「開始時間」與「結束時間」，自動扣除週末**與國定假日**並計算請假總時數。
+  * **時數計算演算法**：將請假區間依日切分，僅計入週一至週五且不在 `holidays` 表中的日期；每個工作日僅計算該日 `work_start_time` ~ `work_end_time` 與請假區間的**交集長度**。禁止使用「總時數 ÷ 24 × 8」這類近似算法。
+* **加班申請**：填寫加班起始與結束時段、加班事由，時數為區間長度（不扣週末）。**以半小時為單位**：起訖時間換算台北時區後，分鐘數須為 0 或 30，否則回 **400**。
 * **審核工作流**：主管/管理員進入審核面板，可執行「核准」或「駁回」，並填寫駁回備註；申請單狀態包含 `待審核 (pending)`、`已核准 (approved)`、`已駁回 (rejected)`。
   * **狀態機**：僅允許 `pending → approved` 或 `pending → rejected`。對已審核的單再次審核，回 **409 Conflict**。
 
@@ -159,19 +180,47 @@ employee-portal/
 
 * **視覺化呈現**：提供「甘特圖 / 時間軸」或「日曆視圖」，以顏色方塊直觀標示已被佔用的時段。
 
+### 4.5. 假別配額 (Leave Quota)
+* 提供 `GET /api/leave-quota/me`，回傳當前使用者四種假別各自的配額／已用／剩餘時數與計算週期。純查詢、不落地儲存（配額為純函式即時算出，不新增資料表），任何角色皆可查詢自己的配額。
+* **特別休假**：依勞基法第 38 條、以**到職週年制**計算（每次到職週年重新起算一個 12 個月區間）：
+
+  | 年資 | 天數 |
+  | :--- | :--- |
+  | 滿 6 個月未滿 1 年 | 3 天 |
+  | 滿 1 年未滿 2 年 | 7 天 |
+  | 滿 2 年未滿 3 年 | 10 天 |
+  | 滿 3 年未滿 5 年 | 每年 14 天 |
+  | 滿 5 年未滿 10 年 | 每年 15 天 |
+  | 滿 10 年以上 | 每滿 1 年加 1 天，加至 30 天為止（滿 10 年整仍為 15 天，第 11 年起才 +1） |
+
+* **事假／病假／公假**：以**曆年制**（每年 1/1 歸零）計算，事假上限 14 天／年、病假上限 30 天／年、公假不設固定上限（僅登記已使用時數，不顯示剩餘量）。
+* **天數換算小時**：`1 天 = system_settings 表定工時 − 1 小時午休`（預設 8 小時），跟著考勤設定連動，不寫死 8。
+* **已使用時數**：`SUM(leave_requests.hours WHERE leave_type=? AND status='approved' AND start_time 落在該假別當前計算週期內)`。
+
+### 4.6. 國定假日管理 (Holidays)
+* `holidays` 表（`holiday_date` PRIMARY KEY, `name`）由 `admin` 透過 `POST /api/holidays`／`DELETE /api/holidays/:date` 維護，`GET /api/holidays` 任何角色皆可查詢（首頁與假別頁需要顯示行事曆）。
+* 新增重複日期回 **409**；刪除不存在的日期回 **404**。
+* 種子資料僅預先寫入 2026 年的政府行政機關辦公日曆表（元旦、春節、和平紀念日、兒童節、民族掃墓節、勞動節、端午節、中秋節、教師節、國慶日、台灣光復暨金門古寧頭大捷紀念日、行憲紀念日），之後年度由 `admin` 手動維護——政府年度公告本就需每年更新，寫死在程式碼裡反而是更大的技術債，不做自動抓取（沒有穩定官方 API）。
+
+### 4.7. 員工資訊 (Employee Directory)
+* `GET /api/users` 開放**任何已登入角色**查詢全公司清單（不再依 `manager` 部門限縮），用途是通訊錄（含分機號碼），支援 `department_id` 篩選參數；建立、修改、刪除仍僅限 `admin`。
+* `users` 新增 `extension_number`（分機，可為 `NULL`）與 `hire_date`（到職日）欄位。建立員工表單**不提供**這兩個欄位（`hire_date` 由後端自動帶入 `CURRENT_DATE`，避免誤植），僅編輯表單開放填寫／調整（因應回任員工等到職日非當天的情境）。
+* 原本 `manager` 專屬的「部門成員」唯讀頁面已由本頁取代並移除，前端新增部門與職位（角色）篩選下拉選單。
+
 ---
 
 ## 5. 資料庫模型設計 (PostgreSQL Schema)
 
 * **`departments`**：`id`, `name`, `manager_id`, `created_at`, `updated_at`
-* **`users`**：`id`, `name`, `email` (UNIQUE), `password_hash`, `role` (admin / manager / employee), `department_id`, `is_first_login` (BOOLEAN, default true), `created_at`, `updated_at`
+* **`users`**：`id`, `name`, `email` (UNIQUE), `password_hash`, `role` (admin / manager / employee), `department_id`, `is_first_login` (BOOLEAN, default true), `hire_date` (DATE, default `CURRENT_DATE`), `extension_number` (VARCHAR(20), nullable), `created_at`, `updated_at`
 * **`system_settings`**：`id`, `work_start_time` (TIME, e.g. "09:00"), `work_end_time` (TIME, e.g. "18:00"), `grace_period_minutes` (INT, e.g. 10), `updated_at`
-* **`attendances`**：`id`, `user_id`, `punch_date` (DATE), `punch_in_time`, `punch_out_time`, `status` (normal / late / absent), `work_hours` (NUMERIC(5,2)), `created_at`, `updated_at`, **CONSTRAINT: UNIQUE(user_id, punch_date)**
+* **`attendances`**：`id`, `user_id`, `punch_date` (DATE), `punch_in_time`, `punch_out_time`, `status` (normal / late / absent / holiday_work), `work_hours` (NUMERIC(5,2)), `created_at`, `updated_at`, **CONSTRAINT: UNIQUE(user_id, punch_date)**
 * **`punch_requests`**：`id`, `user_id`, `target_date` (DATE), `type` (in/out/both), `requested_in_time`, `requested_out_time`, `reason`, `status`, `reviewer_id`, `review_note`, `reviewed_at`, `created_at`
 * **`leave_requests`**：`id`, `user_id`, `leave_type`, `start_time`, `end_time`, `hours`, `reason`, `status`, `reviewer_id`, `review_note`, `reviewed_at`, `created_at`
 * **`overtime_requests`**：`id`, `user_id`, `start_time`, `end_time`, `hours`, `reason`, `status`, `reviewer_id`, `review_note`, `reviewed_at`, `created_at`
 * **`rooms`**：`id`, `name`, `capacity`, `location_info`, `created_at`
 * **`room_bookings`**：`id`, `room_id`, `user_id`, `title`, `start_time`, `end_time`, `status` (confirmed / cancelled), `created_at`, `updated_at`
+* **`holidays`**：`holiday_date` (DATE, PRIMARY KEY), `name`, `created_at`
 
 ### 5.1. 型別與時區規範（重要）
 
@@ -316,3 +365,22 @@ push / PR 觸發：`services: postgres:16` → migration + seed → 後端 Vites
 | §3.1 | 無 | 新增**權限實作規範**（含禁止自審） | 原矩陣未涵蓋自審漏洞 |
 | §8 | Phase 1~5 | 對應到 **6 個 OpenSpec change** 並補完成判準 | 讓 Roadmap 與實際執行單位一致 |
 | §9 | 無 | 新增**測試策略**章節 | 原規格完全未提測試 |
+
+## 附錄 B：v1.2 修訂對照表
+
+| 節次 | v1.1 原內容 | v1.2 修訂 | 理由 |
+| :--- | :--- | :--- | :--- |
+| §3 | 「系統管理者：設定假別與配額」 | 改為「維護國定假日」；配額改為勞基法公式即時計算 | 原始需求只提配額概念未定規則，改用法定公式避免每個 admin 自訂出不一致的基準 |
+| §3.1 / §3.2 | 「任何角色（含 admin）皆不得審核自己送出的申請單」 | **admin 豁免**禁止自審，`manager` 維持原規則 | 系統改為唯一管理者、無代理人可審核 admin 自己的申請 |
+| §3.1 | 無 | 新增**唯一管理者**規則（`SINGLE_ADMIN_ONLY`） | 刻意的單一管理者營運設計，見 README「技術決策」 |
+| §4.1 | `work_hours` 為單純 `punch_out - punch_in` | 改為彈性工時計算：扣 1 小時午休、正常工時上限、非工作日識別 | 原始需求只要求「自動計算工時」，未定義午休扣除與加班認列規則 |
+| §4.1.1 | 無 | 新增**曠職自動標記**排程 | 原本 `absent` 僅為狀態值，沒有寫入機制，出勤紀錄不完整（見已知範圍限制原文） |
+| §4.2 | 無同日重複限制 | 新增**同日禁止重複補打卡申請** | 避免「先申請不上下班卡、又申請補上班卡」互相打架 |
+| §4.3 | 請假僅排除週末 | 額外排除 `holidays` 表的國定假日 | 國定假日本就不用上班，不該被計入請假時數 |
+| §4.3 | 加班無granularity限制 | 加班**以半小時為單位** | 對齊常見企業加班申請慣例 |
+| §4.5 | 無 | 新增**假別配額**章節 | 原本刻意不實作，現以純函式規則補上 |
+| §4.6 | 無 | 新增**國定假日管理**章節 | 支援工作日判定、請假計算、曠職標記的行事曆基礎 |
+| §4.7 | 「員工管理」admin-only | 改為**員工資訊**，全員可查（唯讀），新增分機／到職日欄位 | 通訊錄用途，manager 專屬的部門成員頁一併整合移除 |
+| §5 | `users` 無到職日／分機 | 新增 `hire_date`、`extension_number` | 支援特休年資計算與通訊錄查詢 |
+| §5 | `attendances.status` 三值 | 新增 `holiday_work` 第四值 | 區分「非工作日出勤」與一般 normal/late，出勤紀錄需要能呈現這個狀態 |
+| §5 | 無 `holidays` 表 | 新增 `holidays` 表 | 國定假日管理的資料基礎 |

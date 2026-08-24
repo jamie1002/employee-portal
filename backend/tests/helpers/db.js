@@ -1,14 +1,13 @@
 import pg from 'pg';
-import bcrypt from 'bcryptjs';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import 'dotenv/config';
+import { buildSeedSql } from '../../src/services/demoSeed.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.join(__dirname, '..', '..', '..');
-const migrationFile = path.join(repoRoot, 'db', 'migrations', '001_init.sql');
-const seedFile = path.join(repoRoot, 'db', 'seed', '001_seed.sql');
+const migrationsDir = path.join(repoRoot, 'db', 'migrations');
 
 // dotenv/config 預設載入 CWD 下的 .env；vitest 從 repo 根目錄執行，
 // 但為求穩健仍明確補載入一次根目錄的 .env（若已載入則不覆蓋既有變數）。
@@ -68,24 +67,19 @@ async function ensureConnection() {
 async function ensureMigrated() {
   if (migrated) return;
   await ensureConnection();
-  const sql = readFileSync(migrationFile, 'utf-8');
-  await testPool.query(sql);
+  const files = readdirSync(migrationsDir)
+    .filter((f) => f.endsWith('.sql'))
+    .sort();
+  for (const file of files) {
+    const sql = readFileSync(path.join(migrationsDir, file), 'utf-8');
+    await testPool.query(sql);
+  }
   migrated = true;
 }
 
-const SALT_ROUNDS = 10;
-let cachedHashes = null;
-
-async function getDemoHashes() {
-  if (cachedHashes) return cachedHashes;
-  const [adminHash, managerHash, employeeHash] = await Promise.all([
-    bcrypt.hash('Admin123!', SALT_ROUNDS),
-    bcrypt.hash('Manager123!', SALT_ROUNDS),
-    bcrypt.hash('Employee123!', SALT_ROUNDS),
-  ]);
-  cachedHashes = { adminHash, managerHash, employeeHash };
-  return cachedHashes;
-}
+// bcrypt 雜湊與 work_hours 佔位字串替換邏輯共用 demoSeed.js 的 buildSeedSql()，
+// 避免測試 helper 跟正式種子腳本各自維護一份、規則調整時漏改其中一份。
+let cachedSql = null;
 
 /**
  * 清空測試資料庫中的全部業務資料表並重新載入種子資料。
@@ -95,14 +89,11 @@ export async function resetDatabase() {
   assertIsTestDatabase(TEST_DATABASE_URL);
   await ensureMigrated();
 
-  const { adminHash, managerHash, employeeHash } = await getDemoHashes();
-  let sql = readFileSync(seedFile, 'utf-8');
-  sql = sql
-    .replaceAll('__ADMIN_HASH__', adminHash)
-    .replaceAll('__MANAGER_HASH__', managerHash)
-    .replaceAll('__EMPLOYEE_HASH__', employeeHash);
+  if (!cachedSql) {
+    cachedSql = await buildSeedSql();
+  }
 
-  await testPool.query(sql);
+  await testPool.query(cachedSql);
 }
 
 /**

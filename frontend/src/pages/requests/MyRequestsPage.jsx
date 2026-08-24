@@ -27,6 +27,8 @@ const TABS = [
     columns: [
       { key: 'target_date', label: '日期' },
       { key: 'type', label: '類型', render: (r) => PUNCH_TYPE_LABEL[r.type] ?? r.type },
+      { key: 'requested_in_time', label: '上班時間', render: (r) => formatDateTime(r.requested_in_time) },
+      { key: 'requested_out_time', label: '下班時間', render: (r) => formatDateTime(r.requested_out_time) },
       { key: 'reason', label: '申請理由' },
       { key: 'status', label: '狀態', render: (r) => <RequestStatusBadge status={r.status} /> },
       { key: 'review_note', label: '審核備註', render: (r) => r.review_note ?? '—' },

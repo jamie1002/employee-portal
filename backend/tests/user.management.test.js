@@ -25,7 +25,7 @@ describe('員工與部門管理', () => {
       const res = await request(app)
         .post('/api/users')
         .set('Authorization', `Bearer ${adminToken}`)
-        .send({ name: '新員工', email: 'staff1@demo.com', role: 'employee', department_id: 1, password: 'Staff1234!' });
+        .send({ name: '新員工', email: 'newstaff1@demo.com', role: 'employee', department_id: 1, password: 'Staff1234!' });
 
       expect(res.status).toBe(201);
       expect(res.body.user.is_first_login).toBe(true);
@@ -36,11 +36,11 @@ describe('員工與部門管理', () => {
       await request(app)
         .post('/api/users')
         .set('Authorization', `Bearer ${adminToken}`)
-        .send({ name: '新員工', email: 'staff2@demo.com', role: 'employee', department_id: 1, password: 'Staff1234!' });
+        .send({ name: '新員工', email: 'newstaff2@demo.com', role: 'employee', department_id: 1, password: 'Staff1234!' });
 
       const loginRes = await request(app)
         .post('/api/auth/login')
-        .send({ email: 'staff2@demo.com', password: 'Staff1234!' });
+        .send({ email: 'newstaff2@demo.com', password: 'Staff1234!' });
 
       expect(loginRes.status).toBe(200);
       expect(loginRes.body.user.is_first_login).toBe(true);
@@ -59,7 +59,7 @@ describe('員工與部門管理', () => {
       const res = await request(app)
         .post('/api/users')
         .set('Authorization', `Bearer ${adminToken}`)
-        .send({ name: '角色錯誤', email: 'staff3@demo.com', role: 'superadmin', department_id: 1, password: 'Staff1234!' });
+        .send({ name: '角色錯誤', email: 'newstaff3@demo.com', role: 'superadmin', department_id: 1, password: 'Staff1234!' });
 
       expect(res.status).toBe(400);
     });
@@ -68,9 +68,19 @@ describe('員工與部門管理', () => {
       const res = await request(app)
         .post('/api/users')
         .set('Authorization', `Bearer ${adminToken}`)
-        .send({ name: '部門錯誤', email: 'staff4@demo.com', role: 'employee', department_id: 999, password: 'Staff1234!' });
+        .send({ name: '部門錯誤', email: 'newstaff4@demo.com', role: 'employee', department_id: 999, password: 'Staff1234!' });
 
       expect(res.status).toBe(400);
+    });
+
+    it('唯一管理者：系統已有 admin 時，建立新的 admin 帳號 → 400', async () => {
+      const res = await request(app)
+        .post('/api/users')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ name: '第二管理者', email: 'second-admin@demo.com', role: 'admin', department_id: null, password: 'Staff1234!' });
+
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('SINGLE_ADMIN_ONLY');
     });
 
     it('manager 與 employee 建立帳號 → 403', async () => {
@@ -121,19 +131,35 @@ describe('員工與部門管理', () => {
       expect(check.rows[0].role).toBe('admin');
     });
 
-    it('系統有兩位 admin 時，其中一位可被改為 employee → 200', async () => {
-      await request(app)
+    it('唯一管理者：系統已有 admin 時，把其他人改成 admin → 400，角色未變更', async () => {
+      const res = await request(app)
         .put('/api/users/2')
         .set('Authorization', `Bearer ${adminToken}`)
         .send({ name: '部門主管', email: 'manager@demo.com', role: 'admin', department_id: 1 });
 
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('SINGLE_ADMIN_ONLY');
+
+      const check = await testPool.query('SELECT role FROM users WHERE id = 2');
+      expect(check.rows[0].role).toBe('manager');
+    });
+
+    it('編輯表單可補上分機號碼與到職日', async () => {
       const res = await request(app)
-        .put('/api/users/1')
+        .put('/api/users/3')
         .set('Authorization', `Bearer ${adminToken}`)
-        .send({ name: '系統管理者', email: 'admin@demo.com', role: 'employee', department_id: null });
+        .send({
+          name: '一般員工',
+          email: 'employee@demo.com',
+          role: 'employee',
+          department_id: 1,
+          extension_number: '2099',
+          hire_date: '2020-05-01',
+        });
 
       expect(res.status).toBe(200);
-      expect(res.body.user.role).toBe('employee');
+      expect(res.body.user.extension_number).toBe('2099');
+      expect(res.body.user.hire_date).toBe('2020-05-01');
     });
   });
 
@@ -168,26 +194,28 @@ describe('員工與部門管理', () => {
       expect(res.body.users.every((u) => u.password_hash === undefined)).toBe(true);
     });
 
-    it('manager 查詢 → 僅所屬部門成員', async () => {
+    it('manager 查詢 → 全公司（員工資訊是通訊錄用途，不再限縮部門）', async () => {
       const res = await request(app).get('/api/users').set('Authorization', `Bearer ${managerToken}`);
 
       expect(res.status).toBe(200);
-      expect(res.body.users.every((u) => u.department_id === 1)).toBe(true);
+      expect(res.body.users.length).toBeGreaterThanOrEqual(8);
+      expect(res.body.users.some((u) => u.department_id === 2)).toBe(true);
     });
 
-    it('manager 帶其他部門 department_id 查詢 → 仍僅得所屬部門成員', async () => {
+    it('manager 帶 department_id 查詢 → 可篩選任一部門', async () => {
       const res = await request(app)
         .get('/api/users')
         .query({ department_id: 2 })
         .set('Authorization', `Bearer ${managerToken}`);
 
       expect(res.status).toBe(200);
-      expect(res.body.users.every((u) => u.department_id === 1)).toBe(true);
+      expect(res.body.users.every((u) => u.department_id === 2)).toBe(true);
     });
 
-    it('employee 查詢 → 403', async () => {
+    it('employee 查詢 → 200，全公司皆可查（通訊錄用途）', async () => {
       const res = await request(app).get('/api/users').set('Authorization', `Bearer ${employeeToken}`);
-      expect(res.status).toBe(403);
+      expect(res.status).toBe(200);
+      expect(res.body.users.length).toBeGreaterThanOrEqual(8);
     });
   });
 

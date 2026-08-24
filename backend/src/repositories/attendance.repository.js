@@ -1,5 +1,4 @@
 import { query } from '../config/db.js';
-import { calculateWorkHours } from '../services/attendance.service.js';
 
 const ATTENDANCE_COLUMNS = `
   id, user_id, to_char(punch_date, 'YYYY-MM-DD') AS punch_date,
@@ -101,7 +100,8 @@ export async function findAll({ userId, departmentId } = {}) {
  * 兩種行為由 `merge` 切換，刻意不共用同一段 SQL：
  *
  * - `merge: false`（預設，punchIn/punchOut 使用）：先查詢再依有無既有列決定 INSERT 或
- *   UPDATE，並由本函式內部以 calculateWorkHours() 計算 work_hours。若兩個並行請求同時
+ *   UPDATE，`work_hours` 一律由呼叫端（service 層）預先算好傳入——service 層需要
+ *   system_settings／是否工作日才能正確計算，本層保持單純的資料存取。若兩個並行請求同時
  *   通過各自的查詢，第二個 INSERT 會撞上 UNIQUE(user_id, punch_date) 拋出 23505，由
  *   errorHandler 轉譯為 409（見 design 決策 4，第二道防線）——這是刻意保留的行為：重複
  *   打卡必須被拒絕，不能被靜默覆蓋。
@@ -132,7 +132,6 @@ export async function upsertAttendance(
     return res.rows[0];
   }
 
-  const computedWorkHours = calculateWorkHours(punchInTime, punchOutTime);
   const existing = await run(
     client,
     `SELECT id FROM attendances WHERE user_id = $1 AND punch_date = $2`,
@@ -146,7 +145,7 @@ export async function upsertAttendance(
        SET punch_in_time = $1, punch_out_time = $2, status = $3, work_hours = $4, updated_at = now()
        WHERE id = $5
        RETURNING ${ATTENDANCE_COLUMNS}`,
-      [punchInTime, punchOutTime, status, computedWorkHours, existing.rows[0].id]
+      [punchInTime, punchOutTime, status, workHours, existing.rows[0].id]
     );
     return res.rows[0];
   }
@@ -156,7 +155,7 @@ export async function upsertAttendance(
     `INSERT INTO attendances (user_id, punch_date, punch_in_time, punch_out_time, status, work_hours)
      VALUES ($1, $2, $3, $4, $5, $6)
      RETURNING ${ATTENDANCE_COLUMNS}`,
-    [userId, punchDate, punchInTime, punchOutTime, status, computedWorkHours]
+    [userId, punchDate, punchInTime, punchOutTime, status, workHours]
   );
   return res.rows[0];
 }

@@ -260,13 +260,17 @@ describe('審核權限範圍', () => {
     expect(res.status).toBe(403);
   });
 
-  it('admin 審核自己的申請 → 403（禁止自審對所有角色一致）', async () => {
+  it('admin 審核自己的申請 → 200（唯一管理者無代理人，豁免自審限制）', async () => {
     const id = await insertRawRequest(type, 1);
     const res = await request(app)
       .patch(type.reviewPath(id))
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ action: 'approve' });
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(200);
+
+    const check = await testPool.query(`SELECT status, reviewer_id FROM ${type.table} WHERE id = $1`, [id]);
+    expect(check.rows[0].status).toBe('approved');
+    expect(check.rows[0].reviewer_id).toBe(1);
   });
 
   it('manager 的待審清單僅含所屬部門且不含自己送出的申請', async () => {
@@ -280,15 +284,15 @@ describe('審核權限範圍', () => {
     expect(res.body.requests[0].user_id).toBe(3);
   });
 
-  it('admin 的待審清單含全公司但不含自己送出的申請', async () => {
+  it('admin 的待審清單含全公司、也含自己送出的申請（唯一管理者無代理人可審）', async () => {
     await insertRawRequest(type, 3);
     await insertRawRequest(type, crossDeptEmployeeId);
     await insertRawRequest(type, 1);
 
     const res = await request(app).get(type.pendingPath).set('Authorization', `Bearer ${adminToken}`);
     expect(res.status).toBe(200);
-    const userIds = res.body.requests.map((r) => r.user_id).sort();
-    expect(userIds).toEqual([3, crossDeptEmployeeId].sort((a, b) => a - b));
+    const userIds = res.body.requests.map((r) => r.user_id).sort((a, b) => a - b);
+    expect(userIds).toEqual([1, 3, crossDeptEmployeeId].sort((a, b) => a - b));
   });
 
   it('待審清單每筆含申請人姓名與部門名稱', async () => {

@@ -44,7 +44,7 @@ describe('展示資料重置（SPEC §7.3）', () => {
     expect(anonymousRes.status).toBe(401);
 
     const check = await testPool.query('SELECT COUNT(*) FROM users');
-    expect(Number(check.rows[0].count)).toBe(3);
+    expect(Number(check.rows[0].count)).toBe(8);
   });
 
   it('重置前建立額外申請單與預約 → 重置後這些資料消失', async () => {
@@ -94,7 +94,8 @@ describe('展示資料重置（SPEC §7.3）', () => {
       rooms: 4,
       system_settings: 1,
       departments: 2,
-      users: 3,
+      users: 8,
+      holidays: 15,
     });
   });
 

@@ -2,12 +2,14 @@ const STATUS_LABEL = {
   normal: '正常',
   late: '遲到',
   absent: '缺勤',
+  holiday_work: '假日出勤',
 };
 
 const STATUS_CLASS = {
   normal: 'text-accent-400 border-accent-400',
   late: 'text-status-late border-status-late',
   absent: 'text-status-danger border-status-danger',
+  holiday_work: 'text-purple-400 border-purple-400',
 };
 
 function formatTime(isoString) {

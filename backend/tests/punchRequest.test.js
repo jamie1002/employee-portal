@@ -113,6 +113,61 @@ describe('POST /api/punch-requests', () => {
     expect(res.body.request.user_id).toBe(3);
   });
 
+  it('同一天已有 pending 補打卡申請 → 再次申請（不同類型）回 409', async () => {
+    await request(app)
+      .post('/api/punch-requests')
+      .set('Authorization', `Bearer ${employeeToken}`)
+      .send({
+        type: 'both',
+        target_date: '2026-01-10',
+        requested_in_time: '2026-01-10T09:00:00+08:00',
+        requested_out_time: '2026-01-10T18:00:00+08:00',
+        reason: '不上下班卡',
+      });
+
+    const res = await request(app)
+      .post('/api/punch-requests')
+      .set('Authorization', `Bearer ${employeeToken}`)
+      .send({
+        type: 'in',
+        target_date: '2026-01-10',
+        requested_in_time: '2026-01-10T09:05:00+08:00',
+        reason: '又想補上班卡',
+      });
+
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('DUPLICATE_PUNCH_REQUEST');
+  });
+
+  it('同一天的申請被駁回後 → 可以重新送出', async () => {
+    const createRes = await request(app)
+      .post('/api/punch-requests')
+      .set('Authorization', `Bearer ${employeeToken}`)
+      .send({
+        type: 'in',
+        target_date: '2026-01-10',
+        requested_in_time: '2026-01-10T09:00:00+08:00',
+        reason: '忘記打卡',
+      });
+
+    await request(app)
+      .patch(`/api/punch-requests/${createRes.body.request.id}/review`)
+      .set('Authorization', `Bearer ${managerToken}`)
+      .send({ action: 'reject', review_note: '證據不足' });
+
+    const res = await request(app)
+      .post('/api/punch-requests')
+      .set('Authorization', `Bearer ${employeeToken}`)
+      .send({
+        type: 'in',
+        target_date: '2026-01-10',
+        requested_in_time: '2026-01-10T09:00:00+08:00',
+        reason: '補齊證據重新申請',
+      });
+
+    expect(res.status).toBe(201);
+  });
+
   it('GET /api/punch-requests/me 僅回傳本人申請，帶他人 user_id 參數無效', async () => {
     await request(app)
       .post('/api/punch-requests')

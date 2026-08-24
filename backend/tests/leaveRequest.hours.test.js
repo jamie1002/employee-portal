@@ -47,6 +47,30 @@ describe('calculateLeaveHours（純函式，表格驅動）', () => {
     const hours = calculateOvertimeHours(taipei('2026-03-07T09:00:00'), taipei('2026-03-07T13:00:00'));
     expect(hours).toBe(4);
   });
+
+  it('holidayDates 內的國定假日一併排除：2026-05-01（週五，勞動節）09:00–18:00 → 0', () => {
+    const holidayDates = new Set(['2026-05-01']);
+    const hours = calculateLeaveHours(
+      taipei('2026-05-01T09:00:00'),
+      taipei('2026-05-01T18:00:00'),
+      SETTINGS,
+      TZ,
+      holidayDates
+    );
+    expect(hours).toBe(0);
+  });
+
+  it('跨越國定假日的區間：週四 4/30 至週一 5/4，扣除週末與 5/1 勞動節 → 僅剩週四、週一共 18', () => {
+    const holidayDates = new Set(['2026-05-01']);
+    const hours = calculateLeaveHours(
+      taipei('2026-04-30T09:00:00'),
+      taipei('2026-05-04T18:00:00'),
+      SETTINGS,
+      TZ,
+      holidayDates
+    );
+    expect(hours).toBe(18);
+  });
 });
 
 describe('POST /api/leave-requests（時數計算與驗證）', () => {
@@ -96,6 +120,23 @@ describe('POST /api/leave-requests（時數計算與驗證）', () => {
         reason: '個人事務',
       });
 
+    expect(res.status).toBe(400);
+  });
+
+  it('請假區間含種子資料的國定假日（2026-05-01 勞動節）→ hours 排除該天', async () => {
+    const token = await loginAndGetToken('employee@demo.com', 'Employee123!');
+    const res = await request(app)
+      .post('/api/leave-requests')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        leave_type: '事假',
+        start_time: taipei('2026-05-01T09:00:00'),
+        end_time: taipei('2026-05-01T18:00:00'),
+        reason: '個人事務',
+      });
+
+    // 5/1 全天皆為國定假日，不含任何工作日，計算出的時數為 0，應被業務規則擋下回 400
+    // （見 leaveRequest.service.js：hours <= 0 一律拒絕，不是靜默建立一筆 0 時數的請假單）。
     expect(res.status).toBe(400);
   });
 

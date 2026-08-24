@@ -27,7 +27,9 @@ export async function reviewRequest({ table, id, action, reviewNote, reviewer, o
     if (request.status !== 'pending') {
       throw new AppError(409, '該申請單已被審核，無法重複審核', 'ALREADY_REVIEWED');
     }
-    if (request.user_id === reviewer.id) {
+    // 唯一管理者（admin）沒有代理人可以審核自己送出的申請，故豁免自審限制；
+    // manager 之上還有 admin 可以處理，維持原本禁止自審。
+    if (request.user_id === reviewer.id && reviewer.role !== 'admin') {
       throw new AppError(403, '不得審核自己送出的申請', 'FORBIDDEN');
     }
     if (reviewer.role === 'manager' && request.applicant_department_id !== reviewer.department_id) {

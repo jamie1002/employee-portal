@@ -27,8 +27,10 @@ export function useAttendance() {
 
   // 打卡成功後直接以回應內容更新狀態卡，不重新整理頁面；
   // 失敗（如 409）時重新取得今日狀態，使畫面與後端保持一致（見 design 決策 5）。
+  // 回傳 attendance 物件（含 is_workday／overtime_eligible_start）供呼叫端（PunchPanel 的
+  // 下班打卡彈窗）判斷後續要不要導向加班申請頁，失敗時回傳 undefined。
   async function performPunch(action) {
-    if (isSubmittingRef.current) return;
+    if (isSubmittingRef.current) return undefined;
 
     isSubmittingRef.current = true;
     setIsSubmitting(true);
@@ -36,9 +38,11 @@ export function useAttendance() {
     try {
       const { attendance } = await action();
       setToday(attendance);
+      return attendance;
     } catch (err) {
       setError(err.response?.data?.error?.message || DEFAULT_ERROR_MESSAGE);
       await refresh();
+      return undefined;
     } finally {
       isSubmittingRef.current = false;
       setIsSubmitting(false);

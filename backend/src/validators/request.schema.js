@@ -1,6 +1,10 @@
 import { z } from 'zod';
-import { getBusinessDate } from '../utils/datetime.js';
+import { getBusinessDate, toTaipei } from '../utils/datetime.js';
 import { env } from '../config/env.js';
+
+function isHalfHourAligned(date) {
+  return toTaipei(date, env.APP_TIMEZONE).minute % 30 === 0;
+}
 
 export const LEAVE_TYPES = ['事假', '病假', '特別休假', '公假'];
 
@@ -58,6 +62,14 @@ export const createOvertimeRequestSchema = z
   })
   .refine((data) => data.end_time > data.start_time, {
     message: '結束時間必須晚於開始時間',
+    path: ['end_time'],
+  })
+  .refine((data) => isHalfHourAligned(data.start_time), {
+    message: '加班開始時間須為整點或半點（以半小時為單位）',
+    path: ['start_time'],
+  })
+  .refine((data) => isHalfHourAligned(data.end_time), {
+    message: '加班結束時間須為整點或半點（以半小時為單位）',
     path: ['end_time'],
   });
 

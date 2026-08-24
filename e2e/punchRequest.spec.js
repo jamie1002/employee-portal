@@ -12,20 +12,28 @@ const SEED_PASSWORDS = {
   'manager@demo.com': 'Manager123!',
 };
 
-function lastBusinessDayBefore(date) {
-  const d = new Date(date);
-  d.setDate(d.getDate() - 1);
-  while (d.getDay() === 0 || d.getDay() === 6) {
-    d.setDate(d.getDate() - 1);
-  }
-  return d;
-}
-
 function formatDate(date) {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
   const d = String(date.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+// 種子資料的 2026 年國定假日（見 db/seed/001_seed.sql），跟週末一起排除，避免補打卡
+// 核准後因為落在非工作日而被判定 status='holiday_work' 而非預期的 'late'。
+const SEEDED_HOLIDAYS = new Set([
+  '2026-01-01', '2026-02-16', '2026-02-17', '2026-02-18', '2026-02-19',
+  '2026-02-28', '2026-04-04', '2026-04-05', '2026-05-01', '2026-06-19',
+  '2026-09-25', '2026-09-28', '2026-10-10', '2026-10-25', '2026-12-25',
+]);
+
+function lastBusinessDayBefore(date) {
+  const d = new Date(date);
+  d.setDate(d.getDate() - 1);
+  while (d.getDay() === 0 || d.getDay() === 6 || SEEDED_HOLIDAYS.has(formatDate(d))) {
+    d.setDate(d.getDate() - 1);
+  }
+  return d;
 }
 
 const targetDate = formatDate(lastBusinessDayBefore(new Date()));

@@ -1,4 +1,4 @@
-import { toTaipei } from '../utils/datetime.js';
+import { toTaipei, zonedTimeToUtc } from '../utils/datetime.js';
 
 function timeStringToSeconds(timeString) {
   const [hour, minute, second = '0'] = timeString.split(':');
@@ -9,25 +9,20 @@ function secondsToHm(seconds) {
   return { hour: Math.floor(seconds / 3600), minute: Math.floor((seconds % 3600) / 60) };
 }
 
-/**
- * 將指定時區下的「年月日時分」轉為對應的 UTC 時間點：先猜一個 UTC 時間，
- * 用目標時區格式化回去算出偏移量，再反推真正的 UTC 時間。
- * 對 Asia/Taipei 這種全年固定 UTC+8（無日光節約）的時區而言即為精確解。
- */
-function zonedTimeToUtc(year, month, day, hour, minute, timezone) {
-  const utcGuess = new Date(Date.UTC(year, month - 1, day, hour, minute, 0));
-  const zoned = toTaipei(utcGuess, timezone);
-  const zonedAsUtc = Date.UTC(zoned.year, zoned.month - 1, zoned.day, zoned.hour, zoned.minute, zoned.second);
-  const offsetMs = zonedAsUtc - utcGuess.getTime();
-  return new Date(utcGuess.getTime() - offsetMs);
+function pad(n) {
+  return String(n).padStart(2, '0');
 }
 
 /**
  * 純函式（不讀資料庫、不讀全域時間，設定與時區皆由參數傳入，見 design 決策 4）。
- * 將請假區間依台北時區逐日切分，跳過週六日，每個工作日僅計入與表定工時的交集，
- * 負值（該日與表定工時無交集）取 0，最後加總並四捨五入至小數點後兩位。
+ * 將請假區間依台北時區逐日切分，跳過週六日與 holidayDates 內的國定假日，
+ * 每個工作日僅計入與表定工時的交集，負值（該日與表定工時無交集）取 0，
+ * 最後加總並四捨五入至小數點後兩位。
+ *
+ * holidayDates：'YYYY-MM-DD' 字串的 Set，由呼叫端（service 層）一次查完 holidays 表傳入，
+ * 保持本函式不讀資料庫的純函式特性。
  */
-export function calculateLeaveHours(startTime, endTime, settings, timezone) {
+export function calculateLeaveHours(startTime, endTime, settings, timezone, holidayDates = new Set()) {
   const start = new Date(startTime);
   const end = new Date(endTime);
   const startParts = toTaipei(start, timezone);
@@ -45,8 +40,9 @@ export function calculateLeaveHours(startTime, endTime, settings, timezone) {
     const month = cursor.getUTCMonth() + 1;
     const day = cursor.getUTCDate();
     const dayOfWeek = cursor.getUTCDay();
+    const dateStr = `${year}-${pad(month)}-${pad(day)}`;
 
-    if (dayOfWeek !== 0 && dayOfWeek !== 6) {
+    if (dayOfWeek !== 0 && dayOfWeek !== 6 && !holidayDates.has(dateStr)) {
       const dayWorkStart = zonedTimeToUtc(year, month, day, workStart.hour, workStart.minute, timezone);
       const dayWorkEnd = zonedTimeToUtc(year, month, day, workEnd.hour, workEnd.minute, timezone);
 

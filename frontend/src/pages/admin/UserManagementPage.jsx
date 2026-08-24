@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { getUsers, createUser, updateUser, deleteUser, getDepartments } from '../../api/users.api.js';
 import { RoleGate } from '../../components/RoleGate.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
 
 const ROLE_LABEL = { admin: '系統管理者', manager: '部門主管', employee: '一般員工' };
 const ROLES = ['admin', 'manager', 'employee'];
@@ -104,13 +105,15 @@ function CreateUserForm({ departments, onCreated }) {
   );
 }
 
-function UserRow({ user, departments, onUpdated, onDeleted }) {
+function UserRow({ user, departments, canManage, onUpdated, onDeleted }) {
   const [isEditing, setIsEditing] = useState(false);
   const [form, setForm] = useState({
     name: user.name,
     email: user.email,
     role: user.role,
     department_id: user.department_id ?? '',
+    extension_number: user.extension_number ?? '',
+    hire_date: user.hire_date ?? '',
   });
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [error, setError] = useState(null);
@@ -191,6 +194,22 @@ function UserRow({ user, departments, onUpdated, onDeleted }) {
             ))}
           </select>
         </td>
+        <td className="px-4 py-2">
+          <input
+            placeholder="分機"
+            value={form.extension_number}
+            onChange={(e) => setForm({ ...form, extension_number: e.target.value })}
+            className="w-full rounded-lg border border-border-subtle bg-surface-900 px-2 py-1 text-sm text-text-primary"
+          />
+        </td>
+        <td className="px-4 py-2">
+          <input
+            type="date"
+            value={form.hire_date}
+            onChange={(e) => setForm({ ...form, hire_date: e.target.value })}
+            className="rounded-lg border border-border-subtle bg-surface-900 px-2 py-1 text-sm text-text-primary"
+          />
+        </td>
         <td className="space-x-2 px-4 py-2">
           <button
             type="button"
@@ -219,51 +238,59 @@ function UserRow({ user, departments, onUpdated, onDeleted }) {
       <td className="px-4 py-3 text-text-secondary">{user.email}</td>
       <td className="px-4 py-3 text-text-secondary">{ROLE_LABEL[user.role] ?? user.role}</td>
       <td className="px-4 py-3 text-text-secondary">{user.department_name ?? '—'}</td>
-      <td className="space-x-2 px-4 py-3">
-        <button
-          type="button"
-          onClick={() => setIsEditing(true)}
-          className="rounded-lg border border-border-subtle px-3 py-1 text-xs text-text-secondary hover:text-text-primary"
-        >
-          編輯
-        </button>
-        {confirmingDelete ? (
-          <>
-            <button
-              type="button"
-              disabled={isSubmitting}
-              onClick={handleDelete}
-              className="rounded-lg bg-status-danger px-3 py-1 text-xs font-medium text-surface-950 disabled:opacity-50"
-            >
-              確認刪除
-            </button>
-            <button
-              type="button"
-              onClick={() => setConfirmingDelete(false)}
-              className="rounded-lg border border-border-subtle px-3 py-1 text-xs text-text-secondary"
-            >
-              取消
-            </button>
-          </>
-        ) : (
+      <td className="px-4 py-3 text-text-secondary">{user.extension_number ?? '—'}</td>
+      <td className="px-4 py-3 text-text-secondary">{user.hire_date ?? '—'}</td>
+      {canManage && (
+        <td className="space-x-2 px-4 py-3">
           <button
             type="button"
-            onClick={() => setConfirmingDelete(true)}
-            className="rounded-lg border border-status-danger px-3 py-1 text-xs text-status-danger hover:bg-surface-800"
+            onClick={() => setIsEditing(true)}
+            className="rounded-lg border border-border-subtle px-3 py-1 text-xs text-text-secondary hover:text-text-primary"
           >
-            刪除
+            編輯
           </button>
-        )}
-        {error && <span className="block text-xs text-status-danger">{error}</span>}
-      </td>
+          {confirmingDelete ? (
+            <>
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={handleDelete}
+                className="rounded-lg bg-status-danger px-3 py-1 text-xs font-medium text-surface-950 disabled:opacity-50"
+              >
+                確認刪除
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmingDelete(false)}
+                className="rounded-lg border border-border-subtle px-3 py-1 text-xs text-text-secondary"
+              >
+                取消
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmingDelete(true)}
+              className="rounded-lg border border-status-danger px-3 py-1 text-xs text-status-danger hover:bg-surface-800"
+            >
+              刪除
+            </button>
+          )}
+          {error && <span className="block text-xs text-status-danger">{error}</span>}
+        </td>
+      )}
     </tr>
   );
 }
 
 function UserManagementContent() {
+  const { user: currentUser } = useAuth();
+  const isAdmin = currentUser.role === 'admin';
   const [users, setUsers] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [departmentFilter, setDepartmentFilter] = useState('');
+  const [roleFilter, setRoleFilter] = useState('');
 
   useEffect(() => {
     let cancelled = false;
@@ -293,15 +320,52 @@ function UserManagementContent() {
     setUsers((prev) => prev.filter((u) => u.id !== id));
   }
 
+  const filteredUsers = useMemo(() => {
+    return users.filter((u) => {
+      if (departmentFilter && String(u.department_id ?? '') !== departmentFilter) return false;
+      if (roleFilter && u.role !== roleFilter) return false;
+      return true;
+    });
+  }, [users, departmentFilter, roleFilter]);
+
   if (isLoading) {
     return <div className="glass-panel rounded-xl p-8 text-center text-text-secondary">載入中...</div>;
   }
 
   return (
     <div className="space-y-4">
-      <h2 className="text-xl font-semibold text-text-primary">員工管理</h2>
+      <h2 className="text-xl font-semibold text-text-primary">員工資訊</h2>
 
-      <CreateUserForm departments={departments} onCreated={handleCreated} />
+      <RoleGate roles={['admin']}>
+        <CreateUserForm departments={departments} onCreated={handleCreated} />
+      </RoleGate>
+
+      <div className="flex flex-wrap gap-3">
+        <select
+          value={departmentFilter}
+          onChange={(e) => setDepartmentFilter(e.target.value)}
+          className="rounded-lg border border-border-subtle bg-surface-900 px-3 py-2 text-sm text-text-primary"
+        >
+          <option value="">全部部門</option>
+          {departments.map((dept) => (
+            <option key={dept.id} value={String(dept.id)}>
+              {dept.name}
+            </option>
+          ))}
+        </select>
+        <select
+          value={roleFilter}
+          onChange={(e) => setRoleFilter(e.target.value)}
+          className="rounded-lg border border-border-subtle bg-surface-900 px-3 py-2 text-sm text-text-primary"
+        >
+          <option value="">全部職位</option>
+          {ROLES.map((role) => (
+            <option key={role} value={role}>
+              {ROLE_LABEL[role]}
+            </option>
+          ))}
+        </select>
+      </div>
 
       <div className="glass-panel overflow-x-auto rounded-xl">
         <table className="w-full text-left text-sm">
@@ -309,17 +373,20 @@ function UserManagementContent() {
             <tr className="border-b border-border-subtle text-text-muted">
               <th className="px-4 py-3">姓名</th>
               <th className="px-4 py-3">電子郵件</th>
-              <th className="px-4 py-3">角色</th>
+              <th className="px-4 py-3">職位</th>
               <th className="px-4 py-3">部門</th>
-              <th className="px-4 py-3">操作</th>
+              <th className="px-4 py-3">分機</th>
+              <th className="px-4 py-3">到職日</th>
+              {isAdmin && <th className="px-4 py-3">操作</th>}
             </tr>
           </thead>
           <tbody>
-            {users.map((user) => (
+            {filteredUsers.map((user) => (
               <UserRow
                 key={user.id}
                 user={user}
                 departments={departments}
+                canManage={isAdmin}
                 onUpdated={handleUpdated}
                 onDeleted={handleDeleted}
               />
@@ -332,9 +399,5 @@ function UserManagementContent() {
 }
 
 export function UserManagementPage() {
-  return (
-    <RoleGate roles={['admin']}>
-      <UserManagementContent />
-    </RoleGate>
-  );
+  return <UserManagementContent />;
 }

@@ -1,14 +1,6 @@
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import path from 'node:path';
 import pg from 'pg';
-import bcrypt from 'bcryptjs';
 import 'dotenv/config';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const seedFile = path.join(__dirname, '..', 'seed', '001_seed.sql');
-
-const SALT_ROUNDS = 10;
+import { buildSeedSql } from '../../backend/src/services/demoSeed.js';
 
 function resolveSsl(connectionString) {
   if (!connectionString) return false;
@@ -22,17 +14,7 @@ async function runSeed(connectionString) {
     process.exit(1);
   }
 
-  const [adminHash, managerHash, employeeHash] = await Promise.all([
-    bcrypt.hash('Admin123!', SALT_ROUNDS),
-    bcrypt.hash('Manager123!', SALT_ROUNDS),
-    bcrypt.hash('Employee123!', SALT_ROUNDS),
-  ]);
-
-  let sql = readFileSync(seedFile, 'utf-8');
-  sql = sql
-    .replaceAll('__ADMIN_HASH__', adminHash)
-    .replaceAll('__MANAGER_HASH__', managerHash)
-    .replaceAll('__EMPLOYEE_HASH__', employeeHash);
+  const sql = await buildSeedSql();
 
   const client = new pg.Client({
     connectionString,

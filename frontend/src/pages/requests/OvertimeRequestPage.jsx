@@ -1,14 +1,37 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { createOvertimeRequest } from '../../api/requests.api.js';
+
+// 下班打卡超過 19 點時，PunchOutConfirmDialog 選擇「申請加班」會帶著已完成打卡的
+// overtime_eligible_start／punch_out_time 導到這裡，直接預填表單（見 PunchPanel.jsx）。
+function splitDateTime(isoString) {
+  if (!isoString) return { date: '', time: '' };
+  const d = new Date(isoString);
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Taipei',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+    .formatToParts(d)
+    .reduce((acc, p) => ({ ...acc, [p.type]: p.value }), {});
+  return { date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour === '24' ? '00' : parts.hour}:${parts.minute}` };
+}
 
 export function OvertimeRequestPage() {
   const navigate = useNavigate();
-  const [startDate, setStartDate] = useState('');
-  const [startTime, setStartTime] = useState('');
-  const [endDate, setEndDate] = useState('');
-  const [endTime, setEndTime] = useState('');
-  const [reason, setReason] = useState('');
+  const location = useLocation();
+  const prefillStart = splitDateTime(location.state?.prefillStartTime);
+  const prefillEnd = splitDateTime(location.state?.prefillEndTime);
+
+  const [startDate, setStartDate] = useState(prefillStart.date);
+  const [startTime, setStartTime] = useState(prefillStart.time);
+  const [endDate, setEndDate] = useState(prefillEnd.date);
+  const [endTime, setEndTime] = useState(prefillEnd.time);
+  const [reason, setReason] = useState(location.state?.prefillReason ?? '');
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -36,6 +59,7 @@ export function OvertimeRequestPage() {
       <h2 className="text-xl font-semibold text-text-primary">加班申請</h2>
 
       <form onSubmit={handleSubmit} className="glass-panel space-y-4 rounded-xl p-6">
+        <p className="text-xs text-text-muted">開始／結束時間須為整點或半點（以半小時為單位）</p>
         {error && <p className="text-sm text-status-danger">{error}</p>}
 
         <div className="flex flex-wrap gap-4">
@@ -59,6 +83,7 @@ export function OvertimeRequestPage() {
             <input
               id="startTime"
               type="time"
+              step="1800"
               required
               value={startTime}
               onChange={(event) => setStartTime(event.target.value)}
@@ -88,6 +113,7 @@ export function OvertimeRequestPage() {
             <input
               id="endTime"
               type="time"
+              step="1800"
               required
               value={endTime}
               onChange={(event) => setEndTime(event.target.value)}

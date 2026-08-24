@@ -15,17 +15,31 @@ async function assertDepartmentExists(departmentId) {
 }
 
 /**
- * manager 一律限縮為自身部門，忽略請求帶來的任何部門參數（見 design 決策 3）；
- * admin 可選擇以 department_id 篩選，未指定時回傳全公司。
+ * 「員工資訊」是全公司通訊錄用途（查分機、找同事），不再依角色限縮查詢範圍——
+ * 任何已登入角色皆可查全公司清單；department_id 僅作為可選的篩選參數，
+ * 不分角色皆可使用（見 design 決策：員工資訊全員可查，異動操作仍鎖 admin）。
  */
 export async function listUsers(actor, { department_id } = {}) {
-  if (actor.role === 'manager') {
-    if (actor.department_id === null || actor.department_id === undefined) {
-      return [];
-    }
-    return userRepository.findAll({ departmentId: actor.department_id });
-  }
   return userRepository.findAll({ departmentId: department_id ?? undefined });
+}
+
+/**
+ * 唯一管理者：系統同時只能存在一位 admin，新增或把其他角色改成 admin，
+ * 若系統已有其他 admin，一律拒絕（見 README「技術決策」：刻意的單一管理者營運設計，
+ * 不設代理人）。currentUserId 為 null 時代表這是「新增使用者」情境。
+ */
+async function assertSingleAdminSlot(newRole, currentUserId) {
+  if (newRole !== 'admin') return;
+
+  const adminCount = await userRepository.countByRole('admin');
+  if (adminCount === 0) return;
+
+  if (currentUserId !== null) {
+    const existing = await userRepository.findPublicById(currentUserId);
+    if (existing?.role === 'admin') return; // 本來就是 admin，不算新增
+  }
+
+  throw new AppError(400, '系統僅允許一位管理者，已存在管理者帳號', 'SINGLE_ADMIN_ONLY');
 }
 
 /**
@@ -34,6 +48,7 @@ export async function listUsers(actor, { department_id } = {}) {
  */
 export async function createUser({ name, email, role, department_id, password }) {
   await assertDepartmentExists(department_id);
+  await assertSingleAdminSlot(role, null);
 
   const passwordHash = await hashPassword(password);
   let user;
@@ -74,9 +89,10 @@ async function assertNotLastAdmin(userId, newRole) {
   }
 }
 
-export async function updateUser(id, { name, email, role, department_id }) {
+export async function updateUser(id, { name, email, role, department_id, extension_number, hire_date }) {
   await assertDepartmentExists(department_id);
   await assertNotLastAdmin(id, role);
+  await assertSingleAdminSlot(role, id);
 
   let updated;
   try {
@@ -85,6 +101,8 @@ export async function updateUser(id, { name, email, role, department_id }) {
       email,
       role,
       departmentId: department_id ?? null,
+      extensionNumber: extension_number,
+      hireDate: hire_date,
     });
   } catch (err) {
     if (err.code === '23505') {

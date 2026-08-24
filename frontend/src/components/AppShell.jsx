@@ -12,14 +12,15 @@ const ROLE_LABEL = {
 // 後續模組（requests-workflow、venue-booking、demo-and-deploy）
 // 會補上對應路由；此處先依 SPEC.md §3 RBAC 矩陣建立導覽項目與角色可見性。
 const NAV_ITEMS = [
-  { to: '/dashboard', label: '儀表板', roles: ['admin', 'manager', 'employee'] },
-  { to: '/attendance', label: '出勤打卡', roles: ['admin', 'manager', 'employee'] },
+  { to: '/dashboard', label: '首頁', roles: ['admin', 'manager', 'employee'] },
+  { to: '/attendance', label: '出勤紀錄', roles: ['admin', 'manager', 'employee'] },
+  { to: '/leave-balance', label: '假別', roles: ['admin', 'manager', 'employee'] },
   { to: '/requests', label: '我的申請', roles: ['admin', 'manager', 'employee'] },
   { to: '/venue', label: '場地借用', roles: ['admin', 'manager', 'employee'] },
   { to: '/approvals', label: '審核中心', roles: ['admin', 'manager'] },
-  { to: '/team', label: '部門成員', roles: ['manager'] },
-  { to: '/admin/employees', label: '員工管理', roles: ['admin'] },
+  { to: '/admin/employees', label: '員工資訊', roles: ['admin', 'manager', 'employee'] },
   { to: '/admin/departments', label: '部門管理', roles: ['admin'] },
+  { to: '/admin/holidays', label: '國定假日', roles: ['admin'] },
   { to: '/admin/attendance', label: '全公司出勤', roles: ['admin'] },
   { to: '/admin/settings', label: '系統設定', roles: ['admin'] },
 ];

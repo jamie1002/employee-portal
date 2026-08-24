@@ -1,10 +1,22 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import { PunchPanel } from './PunchPanel.jsx';
 import * as attendanceApi from '../api/attendance.api.js';
 
 vi.mock('../api/attendance.api.js');
+
+// PunchPanel 內部改用 useNavigate（下班打卡超過 19 點的彈窗選「申請加班」時導頁），
+// 元件測試須提供 Router context 才能渲染，否則會拋出
+// 「useNavigate() may be used only in the context of a <Router> component」。
+function renderPunchPanel() {
+  return render(
+    <MemoryRouter>
+      <PunchPanel />
+    </MemoryRouter>
+  );
+}
 
 function buildToday(overrides = {}) {
   return {
@@ -26,7 +38,7 @@ describe('PunchPanel', () => {
 
   it('尚未打卡時「上班打卡」啟用、「下班打卡」停用', async () => {
     attendanceApi.getToday.mockResolvedValue({ attendance: buildToday() });
-    render(<PunchPanel />);
+    renderPunchPanel();
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: '上班打卡' })).toBeEnabled();
@@ -42,7 +54,7 @@ describe('PunchPanel', () => {
         has_punched_in: true,
       }),
     });
-    render(<PunchPanel />);
+    renderPunchPanel();
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: '下班打卡' })).toBeEnabled();
@@ -63,7 +75,7 @@ describe('PunchPanel', () => {
       }),
     });
 
-    render(<PunchPanel />);
+    renderPunchPanel();
     await waitFor(() => expect(screen.getByRole('button', { name: '上班打卡' })).toBeEnabled());
 
     await user.click(screen.getByRole('button', { name: '上班打卡' }));
@@ -89,7 +101,7 @@ describe('PunchPanel', () => {
       response: { data: { error: { message: '今日已完成上班打卡' } } },
     });
 
-    render(<PunchPanel />);
+    renderPunchPanel();
     await waitFor(() => expect(screen.getByRole('button', { name: '上班打卡' })).toBeEnabled());
 
     await user.click(screen.getByRole('button', { name: '上班打卡' }));
@@ -113,7 +125,7 @@ describe('PunchPanel', () => {
       })
     );
 
-    render(<PunchPanel />);
+    renderPunchPanel();
     await waitFor(() => expect(screen.getByRole('button', { name: '上班打卡' })).toBeEnabled());
 
     const punchInButton = screen.getByRole('button', { name: /上班打卡/ });

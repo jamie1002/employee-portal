@@ -1,13 +1,26 @@
+import { AppError } from '../utils/AppError.js';
 import { env } from '../config/env.js';
 import * as requestRepository from '../repositories/request.repository.js';
 import * as attendanceRepository from '../repositories/attendance.repository.js';
 import * as settingsRepository from '../repositories/settings.repository.js';
+import { query } from '../config/db.js';
 import { judgeStatus, calculateWorkHours } from './attendance.service.js';
+import { isWorkday } from './workday.service.js';
 
 const TABLE = 'punch_requests';
 
 // 申請人恆取自 req.user.id（由 controller 傳入），故意不理會請求主體中的 user_id。
+// 同一天已有一筆待審或已核准的補打卡申請時拒絕新增，避免「先申請不上下班卡、
+// 又再申請補上班卡」這種同一天重複申請彼此打架的狀況；被駁回的不算，可重新送出。
 export async function create(userId, input) {
+  const duplicate = await query(
+    `SELECT 1 FROM punch_requests WHERE user_id = $1 AND target_date = $2 AND status IN ('pending', 'approved')`,
+    [userId, input.target_date]
+  );
+  if (duplicate.rows.length > 0) {
+    throw new AppError(409, '這天已經有一筆待審或已核准的補打卡申請', 'DUPLICATE_PUNCH_REQUEST');
+  }
+
   return requestRepository.create(TABLE, {
     user_id: userId,
     target_date: input.target_date,
@@ -45,11 +58,21 @@ export async function onApprove(client, request) {
 
   const mergedInTime = request.requested_in_time ?? existing?.punch_in_time ?? null;
   const mergedOutTime = request.requested_out_time ?? existing?.punch_out_time ?? null;
+  const workday = await isWorkday(request.target_date, { client });
 
-  const status = mergedInTime
-    ? judgeStatus(mergedInTime, settings, env.APP_TIMEZONE)
-    : existing?.status ?? 'normal';
-  const workHours = calculateWorkHours(mergedInTime, mergedOutTime);
+  const status = !workday
+    ? 'holiday_work'
+    : mergedInTime
+      ? judgeStatus(mergedInTime, settings, env.APP_TIMEZONE)
+      : (existing?.status ?? 'normal');
+  const workHours = calculateWorkHours(
+    mergedInTime,
+    mergedOutTime,
+    request.target_date,
+    settings,
+    env.APP_TIMEZONE,
+    { workday }
+  );
 
   return attendanceRepository.upsertAttendance(
     {

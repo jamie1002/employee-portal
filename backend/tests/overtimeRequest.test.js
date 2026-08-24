@@ -58,6 +58,46 @@ describe('POST /api/overtime-requests', () => {
     expect(res.status).toBe(400);
   });
 
+  it('開始時間非整點或半點（09:15）→ 400', async () => {
+    const res = await request(app)
+      .post('/api/overtime-requests')
+      .set('Authorization', `Bearer ${employeeToken}`)
+      .send({
+        start_time: '2026-01-10T18:15:00+08:00',
+        end_time: '2026-01-10T20:00:00+08:00',
+        reason: '加班',
+      });
+
+    expect(res.status).toBe(400);
+  });
+
+  it('結束時間非整點或半點（20:45）→ 400', async () => {
+    const res = await request(app)
+      .post('/api/overtime-requests')
+      .set('Authorization', `Bearer ${employeeToken}`)
+      .send({
+        start_time: '2026-01-10T18:00:00+08:00',
+        end_time: '2026-01-10T20:45:00+08:00',
+        reason: '加班',
+      });
+
+    expect(res.status).toBe(400);
+  });
+
+  it('半點時間（18:30–20:30）→ 201 通過驗證', async () => {
+    const res = await request(app)
+      .post('/api/overtime-requests')
+      .set('Authorization', `Bearer ${employeeToken}`)
+      .send({
+        start_time: '2026-01-10T18:30:00+08:00',
+        end_time: '2026-01-10T20:30:00+08:00',
+        reason: '加班',
+      });
+
+    expect(res.status).toBe(201);
+    expect(Number(res.body.request.hours)).toBe(2);
+  });
+
   it('缺少加班事由 → 400', async () => {
     const res = await request(app)
       .post('/api/overtime-requests')

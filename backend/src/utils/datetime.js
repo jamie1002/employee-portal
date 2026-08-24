@@ -61,3 +61,28 @@ export function formatTime(date = new Date(), timezone = DEFAULT_TIMEZONE) {
   const pad = (n) => String(n).padStart(2, '0');
   return `${pad(hour)}:${pad(minute)}:${pad(second)}`;
 }
+
+/**
+ * 將指定時區下的「年月日時分」轉為對應的 UTC 時間點：先猜一個 UTC 時間，
+ * 用目標時區格式化回去算出偏移量，再反推真正的 UTC 時間。
+ * 對 Asia/Taipei 這種全年固定 UTC+8（無日光節約）的時區而言即為精確解。
+ * 供 leaveHours.service.js／attendance.service.js 共用，避免同一段易錯的時區換算邏輯重複兩份。
+ */
+export function zonedTimeToUtc(year, month, day, hour, minute, timezone = DEFAULT_TIMEZONE) {
+  const utcGuess = new Date(Date.UTC(year, month - 1, day, hour, minute, 0));
+  const zoned = toTaipei(utcGuess, timezone);
+  const zonedAsUtc = Date.UTC(zoned.year, zoned.month - 1, zoned.day, zoned.hour, zoned.minute, zoned.second);
+  const offsetMs = zonedAsUtc - utcGuess.getTime();
+  return new Date(utcGuess.getTime() - offsetMs);
+}
+
+/**
+ * 純函式：判斷某個 YYYY-MM-DD 是否為週六或週日。只用 y/m/d 算星期幾（曆法運算，
+ * 與時區/瞬間無關），不涉及國定假日——國定假日判斷需要查 holidays 表，
+ * 見 services/workday.service.js。
+ */
+export function isWeekend(dateStr) {
+  const [year, month, day] = dateStr.split('-').map(Number);
+  const dayOfWeek = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+  return dayOfWeek === 0 || dayOfWeek === 6;
+}

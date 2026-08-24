@@ -3,7 +3,8 @@ import { query } from '../config/db.js';
 // 明確列出欄位、永不選取 password_hash，供回傳給 API 呼叫端的查詢共用。
 const PUBLIC_USER_COLUMNS = `
   u.id, u.name, u.email, u.role, u.department_id, d.name AS department_name,
-  u.is_first_login, u.created_at, u.updated_at
+  u.is_first_login, u.extension_number, to_char(u.hire_date, 'YYYY-MM-DD') AS hire_date,
+  u.created_at, u.updated_at
 `;
 
 /**
@@ -92,12 +93,22 @@ export async function create({ name, email, passwordHash, role, departmentId }) 
   return findPublicById(res.rows[0].id);
 }
 
-export async function update(id, { name, email, role, departmentId }) {
+/**
+ * extensionNumber／hireDate 為員工資訊頁「編輯」表單新增的欄位（建立表單不提供，見
+ * design 決策：到職日預設新增當天、分機事後才補），undefined 時保留原值，明確傳入
+ * null 才清空——用 COALESCE 難以區分「沒傳」與「傳了 null」，故在應用層先決定好
+ * 最終值再整句 UPDATE，維持與其他欄位一致的「整份覆蓋」語意但保留舊值 fallback。
+ */
+export async function update(id, { name, email, role, departmentId, extensionNumber, hireDate }) {
   const res = await query(
-    `UPDATE users SET name = $1, email = $2, role = $3, department_id = $4, updated_at = now()
-     WHERE id = $5
+    `UPDATE users SET
+       name = $1, email = $2, role = $3, department_id = $4,
+       extension_number = COALESCE($5, extension_number),
+       hire_date = COALESCE($6, hire_date),
+       updated_at = now()
+     WHERE id = $7
      RETURNING id`,
-    [name, email, role, departmentId ?? null, id]
+    [name, email, role, departmentId ?? null, extensionNumber ?? null, hireDate ?? null, id]
   );
   if (!res.rows[0]) return null;
   return findPublicById(id);
