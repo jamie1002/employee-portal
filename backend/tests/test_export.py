@@ -104,3 +104,110 @@ async def test_room_bookings_export(client):
     )
     assert res.status_code == 200
     assert [c["key"] for c in res.json()["columns"]] == ["room_name", "booked_by_name", "status"]
+
+
+# ------------------------------------------------------------------------
+# v1.4 需求二.1：主管匯出權限分流
+# ------------------------------------------------------------------------
+
+async def test_manager_room_bookings_export_not_department_restricted(client):
+    """manager 匯出場地借用不受部門限制，指定別部門也照樣放行（與 employees／attendance 不同）。"""
+    token = await _login(client, "manager@demo.com", "Manager123!")  # department_id=1
+    res = await client.post(
+        "/exports/room-bookings",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"filters": {"department_id": 2}, "columns": ["room_name", "department_name"]},
+    )
+    assert res.status_code == 200
+
+
+async def test_manager_attendance_export_department_scope_forced(client):
+    token = await _login(client, "manager@demo.com", "Manager123!")  # department_id=1
+    res = await client.post(
+        "/exports/attendance",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"filters": {"department_id": 2}, "columns": ["user_name", "department_name"]},
+    )
+    assert res.status_code == 200
+    rows = res.json()["rows"]
+    assert len(rows) > 0
+    assert all(row[1] == "資訊部" for row in rows)
+
+
+async def test_manager_without_department_forbidden_on_employees_and_attendance(client, db):
+    """department_id IS NULL 的 manager 若被放行等同全公司匯出，是既有漏洞，v1.4 修正為直接 403。"""
+    await db.execute("UPDATE users SET department_id = NULL WHERE email = 'manager@demo.com'")
+    token = await _login(client, "manager@demo.com", "Manager123!")
+
+    employees_res = await client.post(
+        "/exports/employees", headers={"Authorization": f"Bearer {token}"}, json={}
+    )
+    assert employees_res.status_code == 403
+
+    attendance_res = await client.post(
+        "/exports/attendance", headers={"Authorization": f"Bearer {token}"}, json={}
+    )
+    assert attendance_res.status_code == 403
+
+    # 場地借用不受此限制影響。
+    room_res = await client.post(
+        "/exports/room-bookings", headers={"Authorization": f"Bearer {token}"}, json={}
+    )
+    assert room_res.status_code == 200
+
+
+async def test_manager_attendance_user_id_outside_department_forbidden(client):
+    """manager 指定 user_id 篩選出勤，該員工不屬於自己部門時回 403（比照 attendance_changes 既有寫法）。"""
+    token = await _login(client, "manager@demo.com", "Manager123!")  # 部門 1
+    res = await client.post(
+        "/exports/attendance",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"filters": {"user_id": 7}, "columns": ["user_name"]},  # user 7 屬於部門 2
+    )
+    assert res.status_code == 403
+
+
+async def test_manager_attendance_user_id_within_department_allowed(client):
+    token = await _login(client, "manager@demo.com", "Manager123!")  # 部門 1
+    res = await client.post(
+        "/exports/attendance",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"filters": {"user_id": 3}, "columns": ["user_name"]},  # user 3 屬於部門 1
+    )
+    assert res.status_code == 200
+
+
+async def test_raw_attendance_export_uses_original_punch_times(client, db):
+    """勾選匯出原始出勤資料時，punch_in_time／punch_out_time 改讀 original_* 欄位。"""
+    from datetime import datetime, timezone
+
+    from app.utils.pg_types import pg_date
+
+    await db.execute(
+        """INSERT INTO attendances (user_id, punch_date, punch_in_time, punch_out_time,
+                                     original_punch_in_time, original_punch_out_time, status, work_hours)
+           VALUES (3, $1, $2, $3, NULL, NULL, 'normal', 8.00)
+           ON CONFLICT (user_id, punch_date) DO UPDATE SET
+             punch_in_time = EXCLUDED.punch_in_time, punch_out_time = EXCLUDED.punch_out_time,
+             original_punch_in_time = NULL, original_punch_out_time = NULL""",
+        pg_date("2026-08-12"),
+        datetime(2026, 8, 12, 1, 0, tzinfo=timezone.utc),
+        datetime(2026, 8, 12, 10, 0, tzinfo=timezone.utc),
+    )
+
+    token = await _login(client, "admin@demo.com", "Admin123!")
+    res = await client.post(
+        "/exports/attendance",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "filters": {"user_id": 3, "start_date": "2026-08-12", "end_date": "2026-08-12", "raw": True},
+            "columns": ["punch_date", "punch_in_time", "punch_out_time"],
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["columns"][1]["label"] == "上班時間（原始）"
+    assert body["columns"][2]["label"] == "下班時間（原始）"
+    row = body["rows"][0]
+    assert row[1] is None
+    assert row[2] is None

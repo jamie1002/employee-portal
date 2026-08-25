@@ -15,6 +15,7 @@ EXPORT_COLUMNS: dict[str, dict[str, str]] = {
         "extension_number": "分機",
     },
     "attendance": {
+        "employee_no": "員工編號",
         "user_name": "姓名",
         "department_name": "部門",
         "punch_date": "日期",
@@ -26,6 +27,7 @@ EXPORT_COLUMNS: dict[str, dict[str, str]] = {
     "room-bookings": {
         "room_name": "場地",
         "booked_by_name": "借用人",
+        "department_name": "部門",
         "title": "用途",
         "start_time": "開始時間",
         "end_time": "結束時間",
@@ -48,6 +50,15 @@ def _parse_nullable_positive_int(data: dict, field: str, message: str) -> int | 
     except (TypeError, ValueError):
         raise validation_error(message) from None
     if value <= 0:
+        raise validation_error(message)
+    return value
+
+
+def _parse_bool(data: dict, field: str, message: str) -> bool:
+    if field not in data or data[field] is None:
+        return False
+    value = data[field]
+    if not isinstance(value, bool):
         raise validation_error(message)
     return value
 
@@ -79,6 +90,9 @@ def parse_export_request(kind: str, data: dict) -> dict:
     }
     if kind == "attendance":
         filters["user_id"] = _parse_nullable_positive_int(filters_raw, "user_id", "user_id 格式不正確")
+        # v1.4 需求一.3：勾選後回傳原始打卡時間（original_punch_in_time／
+        # original_punch_out_time）而非補打卡覆蓋後的值，見 export.py 的 _project()。
+        filters["raw"] = _parse_bool(filters_raw, "raw", "raw 必須為布林值")
     if kind == "room-bookings":
         filters["room_id"] = _parse_nullable_positive_int(filters_raw, "room_id", "room_id 格式不正確")
 

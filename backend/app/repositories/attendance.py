@@ -87,9 +87,10 @@ async def find_all(user_id=None, department_id=None, start_date=None, end_date=N
     where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
 
     rows = await query(
-        f"""SELECT a.id, a.user_id, u.name AS user_name, u.department_id, d.name AS department_name,
+        f"""SELECT a.id, a.user_id, u.employee_no, u.name AS user_name, u.department_id, d.name AS department_name,
                    to_char(a.punch_date, 'YYYY-MM-DD') AS punch_date,
-                   a.punch_in_time, a.punch_out_time, a.status, a.work_hours, a.is_early_leave
+                   a.punch_in_time, a.punch_out_time, a.status, a.work_hours, a.is_early_leave,
+                   a.original_punch_in_time, a.original_punch_out_time
             FROM attendances a
             JOIN users u ON u.id = a.user_id
             LEFT JOIN departments d ON d.id = u.department_id

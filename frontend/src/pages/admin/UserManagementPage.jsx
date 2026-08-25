@@ -352,6 +352,21 @@ function UserManagementContent() {
     });
   }, [users, departmentFilter, roleFilter]);
 
+  // v1.4 需求二.2：employee 角色沒有 GET /departments 的權限，改從已載入的 users
+  // 陣列推導部門篩選選項（department_id + department_name 去重）——資料本來就在
+  // users 清單裡（每筆 user 已透過後端 join 帶回所屬部門名稱），不需要因此多放寬
+  // 一支僅供輔助篩選使用的 API 權限。
+  const departmentOptions = useMemo(() => {
+    if (canViewDepartments) return departments;
+    const seen = new Map();
+    for (const u of users) {
+      if (u.department_id != null && !seen.has(u.department_id)) {
+        seen.set(u.department_id, u.department_name);
+      }
+    }
+    return Array.from(seen, ([id, name]) => ({ id, name }));
+  }, [canViewDepartments, departments, users]);
+
   if (isLoading) {
     return <div className="glass-panel rounded-xl p-8 text-center text-text-secondary">載入中...</div>;
   }
@@ -369,20 +384,18 @@ function UserManagementContent() {
       </RoleGate>
 
       <div className="flex flex-wrap gap-3">
-        {canViewDepartments && (
-          <select
-            value={departmentFilter}
-            onChange={(e) => setDepartmentFilter(e.target.value)}
-            className="rounded-lg border border-border-subtle bg-surface-900 px-3 py-2 text-sm text-text-primary"
-          >
-            <option value="">全部部門</option>
-            {departments.map((dept) => (
-              <option key={dept.id} value={String(dept.id)}>
-                {dept.name}
-              </option>
-            ))}
-          </select>
-        )}
+        <select
+          value={departmentFilter}
+          onChange={(e) => setDepartmentFilter(e.target.value)}
+          className="rounded-lg border border-border-subtle bg-surface-900 px-3 py-2 text-sm text-text-primary"
+        >
+          <option value="">全部部門</option>
+          {departmentOptions.map((dept) => (
+            <option key={dept.id} value={String(dept.id)}>
+              {dept.name}
+            </option>
+          ))}
+        </select>
         <select
           value={roleFilter}
           onChange={(e) => setRoleFilter(e.target.value)}

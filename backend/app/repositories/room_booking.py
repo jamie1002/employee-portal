@@ -80,10 +80,12 @@ async def find_all_in_range(
 
     rows = await query(
         f"""SELECT rb.id, rb.room_id, r.name AS room_name, rb.user_id, u.name AS booked_by_name,
+                   d.name AS department_name,
                    rb.title, rb.start_time, rb.end_time, rb.status
             FROM room_bookings rb
             JOIN rooms r ON r.id = rb.room_id
             JOIN users u ON u.id = rb.user_id
+            LEFT JOIN departments d ON d.id = u.department_id
             {where_clause}
             ORDER BY rb.start_time DESC""",
         *params,
