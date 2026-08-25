@@ -439,13 +439,21 @@ async def punch_out(user_id: int) -> dict:
     }
 
 
+EARLIEST_QUERY_DATE = "2000-01-01"
+LATEST_QUERY_DATE = "2100-12-31"
+
+
 async def get_today(user_id: int) -> dict:
+    # 延遲匯入：attendance_effective.py 反向匯入本模組的純函式，模組層級互相
+    # import 會循環，改在函式內匯入即可（執行到這裡時兩邊模組都已載入完成）。
+    from app.services import attendance_effective
+
     now = await get_virtual_now()
     punch_date = get_business_date(now, tz=settings.APP_TIMEZONE)
-    record = await attendance_repository.find_by_user_and_date(user_id, punch_date)
+    resolved = await attendance_effective.resolve_one(user_id, punch_date)
     workday = await is_workday(punch_date)
 
-    if not record:
+    if not resolved:
         return {
             "punch_date": punch_date,
             "punch_in_time": None,
@@ -457,14 +465,34 @@ async def get_today(user_id: int) -> dict:
             "is_workday": workday,
         }
 
-    return {**_with_punch_flags(record), "is_workday": workday}
+    return {**resolved, "is_workday": workday}
 
 
 async def get_my_records(user_id: int, start_date=None, end_date=None, page: int = 1, page_size: int = 20) -> dict:
-    records = await attendance_repository.find_by_user(user_id, start_date, end_date, page, page_size)
-    total = await attendance_repository.count_by_user(user_id, start_date, end_date)
+    """v1.5：生效值改於讀取時 join 已核准申請單即時算出（見 attendance_effective.py），
+    分頁隨之從 SQL 移到應用層——量體以「每人每月約 22 個工作日」計，全量撈回後
+    切頁沒有效能疑慮（見 README 技術決策）。
+    """
+    from app.services import attendance_effective
+
+    all_records = await attendance_effective.resolve_range(
+        [user_id], start_date or EARLIEST_QUERY_DATE, end_date or LATEST_QUERY_DATE
+    )
+    total = len(all_records)
+    start = (page - 1) * page_size
+    records = all_records[start : start + page_size]
     return {"records": records, "total": total, "page": page, "page_size": page_size}
 
 
-async def get_all(user_id=None, department_id=None) -> list[dict]:
-    return await attendance_repository.find_all(user_id, department_id)
+async def get_all(user_id=None, department_id=None, start_date=None, end_date=None) -> list[dict]:
+    from app.repositories import user as user_repository
+    from app.services import attendance_effective
+
+    if user_id:
+        user_ids = [user_id]
+    else:
+        members = await user_repository.find_all(department_id=department_id)
+        user_ids = [m["id"] for m in members]
+    return await attendance_effective.resolve_range(
+        user_ids, start_date or EARLIEST_QUERY_DATE, end_date or LATEST_QUERY_DATE
+    )

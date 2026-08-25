@@ -73,6 +73,20 @@ async def find_public_by_id(user_id: int) -> dict | None:
     return dict(rows[0]) if rows else None
 
 
+async def find_by_ids(user_ids: list[int]) -> list[dict]:
+    """供 attendance_effective.py 批次組裝生效出勤列時取得使用者中繼資料
+    （姓名／部門／員工編號）一次撈回，不逐列查詢。"""
+    if not user_ids:
+        return []
+    rows = await query(
+        f"""SELECT {PUBLIC_USER_COLUMNS} FROM users u
+            LEFT JOIN departments d ON d.id = u.department_id
+            WHERE u.id = ANY($1::int[])""",
+        user_ids,
+    )
+    return [dict(r) for r in rows]
+
+
 async def create(name: str, email: str, password_hash: str, role: str, department_id: int | None, employee_no_year: int) -> dict:
     """employee_no 在同一個 INSERT 內用 nextval('employee_no_seq') 產生（批次三 #22），
     不拆成「先查詢下一號、再組字串」兩步，避免併發新增使用者時序號被搶走或重複。

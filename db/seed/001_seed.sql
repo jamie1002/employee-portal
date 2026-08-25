@@ -116,25 +116,22 @@ INSERT INTO holidays (holiday_date, name) VALUES
 -- ------------------------------------------------------------------------
 -- work_hours 由 demoSeed.js 以真正的 calculateWorkHours() 算出後注入（__NORMAL_WORK_HOURS__ /
 -- __LATE_WORK_HOURS__），不手算 literal，確保種子資料永遠跟工時計算規則同步。
--- original_punch_in_time／original_punch_out_time 與 punch_in_time／punch_out_time 同值：
--- 這些都是「真正打過卡」的示範資料，之後下方才會針對個別日期模擬補打卡覆蓋的情境。
-INSERT INTO attendances (user_id, punch_date, punch_in_time, punch_out_time, status, work_hours, original_punch_in_time, original_punch_out_time)
+-- v1.5 起 attendances 只保存原始打卡事實（不再有 original_punch_* 備份欄位），
+-- 這些都是「真正打過卡」的示範資料。
+INSERT INTO attendances (user_id, punch_date, punch_in_time, punch_out_time, status, work_hours)
 SELECT
   3,
   d::date,
   (d::date + TIME '09:05:00') AT TIME ZONE 'Asia/Taipei',
   (d::date + TIME '18:10:00') AT TIME ZONE 'Asia/Taipei',
   'normal',
-  __NORMAL_WORK_HOURS__,
-  (d::date + TIME '09:05:00') AT TIME ZONE 'Asia/Taipei',
-  (d::date + TIME '18:10:00') AT TIME ZONE 'Asia/Taipei'
+  __NORMAL_WORK_HOURS__
 FROM generate_series(DATE '2026-08-24' - INTERVAL '13 days', DATE '2026-08-24' - INTERVAL '1 day', INTERVAL '1 day') AS d
 WHERE EXTRACT(ISODOW FROM d) < 6;
 
--- 覆蓋其中一天為遲到示範（實際打卡就是 09:25，非補打卡覆蓋，original 同步更新）
+-- 覆蓋其中一天為遲到示範（實際打卡就是 09:25，非補打卡覆蓋）
 UPDATE attendances
 SET punch_in_time = (punch_date + TIME '09:25:00') AT TIME ZONE 'Asia/Taipei',
-    original_punch_in_time = (punch_date + TIME '09:25:00') AT TIME ZONE 'Asia/Taipei',
     status = 'late',
     work_hours = __LATE_WORK_HOURS__
 WHERE user_id = 3
@@ -158,9 +155,13 @@ WITH workdays_past AS (
     AND NOT EXISTS (SELECT 1 FROM holidays h WHERE h.holiday_date = d::date)
 )
 -- rn=5（待審核，忘記打上班卡）：既然還在待審核，當日出勤不該存在正常的上班打卡紀錄，
--- 下方緊接的 UPDATE 會把該日出勤改為 absent，兩者資料才自洽（見 v1.4 需求六.3）。
--- rn=8（已核准補上下班卡）：已核准就必須有審核者與審核時間，不可為空；下方緊接的
--- UPDATE 會把該日出勤同步覆蓋成與核准內容一致的 09:00/18:00，比照正式的核准 UPSERT 流程。
+-- 下方緊接的 UPDATE 會把該日出勤改為 absent（TODO：8/17 那天在近兩週示範出勤區塊已有
+-- 完整的 09:05/18:10 打卡，這裡只清掉上班卡、留下下班卡，會產生「沒上班卡卻有下班卡」
+-- 的不自洽狀態——已知問題，排入 v1.5 批 F 重新設計整套劇本時一併修正，不在本次批次處理）。
+-- rn=8（已核准補上下班卡）：系統當機、當天沒有真正打卡，v1.5 起核准不再覆寫
+-- attendances（見 README「出勤資料純衍生」技術決策），所以這裡不再需要任何 UPDATE
+-- 去模擬「核准後蓋掉出勤紀錄」——生效值改由 attendance_effective.py 讀取時直接依據
+-- 這筆已核准補打卡即時算出，不需要、也不應該在 attendances 留下對應的原始列。
 INSERT INTO punch_requests (user_id, target_date, type, requested_in_time, requested_out_time, reason, status, reviewer_id, review_note, reviewed_at)
 SELECT 3, workday, 'in', (workday + TIME '09:00:00') AT TIME ZONE 'Asia/Taipei', NULL,
        '忘記打卡，當日確實有到公司上班', 'pending', NULL::int, NULL::text, NULL::timestamptz
@@ -173,24 +174,9 @@ SELECT 3, workday, 'both',
        (workday + TIME '19:00:00') AT TIME ZONE 'Asia/Taipei'
 FROM workdays_past WHERE rn = 8;
 
--- 呼應上面兩筆補打卡申請，讓 attendances 與申請單狀態自洽（見 v1.4 需求六.3）：
--- 已核准補卡的那天，出勤紀錄改為與核准內容一致，original_* 皆為 NULL（當天真的沒打卡）；
--- 待審核補卡的那天，移除原本不該存在的上班打卡紀錄，狀態改為 absent，
--- 等該補單日後被核准，既有的 UPSERT 覆蓋邏輯會自然把它蓋回 normal。
-UPDATE attendances a
-SET punch_in_time = pr.requested_in_time,
-    punch_out_time = pr.requested_out_time,
-    status = 'normal',
-    work_hours = __NORMAL_WORK_HOURS__,
-    original_punch_in_time = NULL,
-    original_punch_out_time = NULL
-FROM punch_requests pr
-WHERE pr.user_id = 3 AND pr.type = 'both' AND pr.status = 'approved'
-  AND a.user_id = pr.user_id AND a.punch_date = pr.target_date;
-
+-- 呼應上面 rn=5 的補打卡申請：當日出勤沒有真正的上班打卡紀錄，改為 absent。
 UPDATE attendances a
 SET punch_in_time = NULL,
-    original_punch_in_time = NULL,
     status = 'absent',
     work_hours = NULL
 FROM punch_requests pr

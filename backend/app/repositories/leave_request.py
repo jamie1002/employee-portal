@@ -27,3 +27,24 @@ async def find_approved_intervals_for_date(
         user_id, pg_date(punch_date), tz,
     )
     return [(r["start_time"], r["end_time"]) for r in rows]
+
+
+async def find_approved_intervals_in_range(
+    user_ids: list[int], start_date: str, end_date: str, tz: str
+) -> list[dict]:
+    """v1.5：批次查詢多位使用者在指定區間內（依當地日曆日判斷重疊）已核准的請假
+    區間，供 attendance_effective.py 一次算出所有相關日期的 expected_start／
+    請假時數／整天請假判定，不逐人逐日查詢。回傳原始 UTC 區間，交由呼叫端
+    以 calculate_leave_hours_by_day() 等既有純函式依日展開。
+    """
+    if not user_ids:
+        return []
+    rows = await query(
+        """SELECT user_id, leave_type, start_time, end_time FROM leave_requests
+           WHERE user_id = ANY($1::int[]) AND status = 'approved'
+             AND (start_time AT TIME ZONE $4)::date <= $3::date
+             AND (end_time AT TIME ZONE $4)::date >= $2::date
+           ORDER BY start_time""",
+        user_ids, pg_date(start_date), pg_date(end_date), tz,
+    )
+    return [dict(r) for r in rows]

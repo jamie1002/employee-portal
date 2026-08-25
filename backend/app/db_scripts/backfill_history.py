@@ -20,8 +20,12 @@ INSERT ... ON CONFLICT (user_id, punch_date) DO NOTHING 天然相容，不會互
 整體執行時間，故改用陣列參數換一次網路來回。
 
 v1.4：不再排除 admin（見需求六.2），管理者帳號現在也會有回填的歷史出勤紀錄；
-回填出的 attendances 同時寫入 original_punch_in_time／original_punch_out_time，
 回填出的已核准請假同時補上 reviewer_id／reviewed_at（見需求六.3，已核准不可無審核者）。
+
+v1.5：不再為整天請假額外寫入 status='on_leave' 的 attendances 列——出勤只保存
+原始打卡事實，請假日期本來就不會有真正的打卡事件，'on_leave' 這個生效狀態改由
+attendance_effective.py 讀取時直接依據已核准 leave_requests 算出（不論當天有沒有
+原始出勤列都能正確判定，見 README「出勤資料純衍生」技術決策）。
 """
 import random
 from datetime import date, timedelta
@@ -71,9 +75,7 @@ def _build_punch_day(user_id: int, workday: date, work_settings: dict, in_offset
 
     status = judge_status(punch_in_time, work_settings, TZ)
     work_hours = calculate_work_hours(punch_in_time, punch_out_time, punch_date, work_settings, TZ, True)
-    # original_punch_in_time／original_punch_out_time 與 punch_in_time／punch_out_time 同值：
-    # 回填資料一律模擬「真的有打卡」的情境，沒有補打卡覆蓋的概念。
-    return (user_id, pg_date(punch_date), punch_in_time, punch_out_time, status, work_hours, punch_in_time, punch_out_time)
+    return (user_id, pg_date(punch_date), punch_in_time, punch_out_time, status, work_hours)
 
 
 def _build_full_day_leave(user_id: int, workday: date, leave_type: str, work_settings: dict, reviewer_id: int) -> tuple | None:
@@ -140,7 +142,7 @@ async def run_backfill(conn) -> None:
                 out_offset = rng.randint(0, 20)
                 attendance_rows.append(_build_punch_day(user["id"], workday, work_settings, in_offset, out_offset))
             elif roll < _ABSENT_THRESHOLD:
-                attendance_rows.append((user["id"], pg_date(workday.isoformat()), None, None, "absent", None, None, None))
+                attendance_rows.append((user["id"], pg_date(workday.isoformat()), None, None, "absent", None))
             else:
                 leave_type = rng.choice(LEAVE_TYPES)
                 built = _build_full_day_leave(user["id"], workday, leave_type, work_settings, reviewer_id)
@@ -150,12 +152,10 @@ async def run_backfill(conn) -> None:
     if attendance_rows:
         await conn.execute(
             """INSERT INTO attendances (
-                 user_id, punch_date, punch_in_time, punch_out_time, status, work_hours,
-                 original_punch_in_time, original_punch_out_time
+                 user_id, punch_date, punch_in_time, punch_out_time, status, work_hours
                )
                SELECT * FROM unnest(
-                 $1::int[], $2::date[], $3::timestamptz[], $4::timestamptz[], $5::varchar[], $6::numeric[],
-                 $7::timestamptz[], $8::timestamptz[]
+                 $1::int[], $2::date[], $3::timestamptz[], $4::timestamptz[], $5::varchar[], $6::numeric[]
                )
                ON CONFLICT (user_id, punch_date) DO NOTHING""",
             [r[0] for r in attendance_rows],
@@ -164,8 +164,6 @@ async def run_backfill(conn) -> None:
             [r[3] for r in attendance_rows],
             [r[4] for r in attendance_rows],
             [r[5] for r in attendance_rows],
-            [r[6] for r in attendance_rows],
-            [r[7] for r in attendance_rows],
         )
 
     if leave_rows:
@@ -173,6 +171,10 @@ async def run_backfill(conn) -> None:
         # 同一組型別），故這裡改用固定欄位順序展開；reason 直接查表帶入。
         # reviewer_id 為必填（已核准不可無審核者），reviewed_at 以請假開始時間近似——
         # 回填資料無從得知真正的審核時間點，用同一個時間點是最合理的近似值。
+        #
+        # v1.5：不再額外 INSERT 一筆 status='on_leave' 的 attendances 列——這幾天本來就
+        # 沒有真正的打卡事件，'on_leave' 完全交由 attendance_effective.py 讀取時依據
+        # 這裡寫入的 leave_requests 即時算出。
         reasons = [LEAVE_REASONS[r[5]] for r in leave_rows]
         await conn.execute(
             """INSERT INTO leave_requests (user_id, leave_type, start_time, end_time, hours, reason, status, created_at, reviewer_id, reviewed_at)
@@ -187,13 +189,4 @@ async def run_backfill(conn) -> None:
             [r[4] for r in leave_rows],
             reasons,
             [r[6] for r in leave_rows],
-        )
-        # 比照 leave_request.on_approve() 的整天請假規則：直接把當天出勤蓋成 on_leave。
-        await conn.execute(
-            """INSERT INTO attendances (user_id, punch_date, status, work_hours)
-               SELECT u, d, 'on_leave', h FROM unnest($1::int[], $2::date[], $3::numeric[]) AS t(u, d, h)
-               ON CONFLICT (user_id, punch_date) DO NOTHING""",
-            [r[0] for r in leave_rows],
-            [r[1] for r in leave_rows],
-            [r[4] for r in leave_rows],
         )

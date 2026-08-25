@@ -1,7 +1,13 @@
-"""≒ Node 版 absentAutoMark.test.js。"""
+"""≒ Node 版 absentAutoMark.test.js。
+
+v1.5：這支排程不再檢查已核准請假／待審申請（見 README「出勤資料純衍生」
+技術決策）——只要該工作日完全沒有出勤列就補一筆原始 absent，不論背後有沒有
+申請單。是否請假由 attendance_effective.py 於讀取時另外 join 判斷生效狀態。
+"""
 from datetime import datetime, timezone
 
 from app.jobs.absent_auto_mark import run_absent_auto_mark
+from app.services import attendance_effective
 from app.utils.clock import set_virtual_now
 from app.utils.pg_types import pg_date
 
@@ -20,7 +26,9 @@ async def test_past_workday_with_no_attendance_marked_absent(client, db):
     assert check["status"] == "absent"
 
 
-async def test_approved_leave_covering_full_day_not_marked_absent(client, db):
+async def test_approved_leave_covering_full_day_raw_absent_but_effective_on_leave(client, db):
+    """v1.5：排程不再排除已核准請假的日期——原始列一樣補 absent，但生效狀態
+    透過 attendance_effective 讀取時正確判定為 on_leave。"""
     await db.execute("DELETE FROM attendances WHERE user_id = 3 AND punch_date = $1", pg_date("2026-08-11"))
     await db.execute(
         """INSERT INTO leave_requests (user_id, leave_type, start_time, end_time, hours, reason, status)
@@ -29,14 +37,22 @@ async def test_approved_leave_covering_full_day_not_marked_absent(client, db):
 
     await run_absent_auto_mark()
 
-    check = await db.fetchrow(
+    raw = await db.fetchrow(
         "SELECT status FROM attendances WHERE user_id = 3 AND punch_date = $1", pg_date("2026-08-11")
     )
-    assert check is None
+    assert raw is not None
+    assert raw["status"] == "absent"
+
+    resolved = await attendance_effective.resolve_one(3, "2026-08-11")
+    assert resolved["effective_status"] == "on_leave"
 
 
-async def test_pending_punch_request_covering_day_not_yet_marked_absent(client, db):
-    await db.execute("DELETE FROM attendances WHERE user_id = 3 AND punch_date = $1", pg_date("2026-08-12"))
+async def test_pending_punch_request_covering_day_raw_absent_and_effective_still_absent(client, db):
+    """待審中的補打卡申請不影響排程也不影響生效狀態——核准前一律視為未處理的曠職。"""
+    target_date = pg_date("2026-08-12")
+    await db.execute("DELETE FROM attendances WHERE user_id = 3 AND punch_date = $1", target_date)
+    # 2026-08-12 恰為種子資料 rn=8 已核准補打卡的示範日期，先清掉避免互相干擾。
+    await db.execute("DELETE FROM punch_requests WHERE user_id = 3 AND target_date = $1", target_date)
     await db.execute(
         """INSERT INTO punch_requests (user_id, target_date, type, requested_in_time, reason, status)
            VALUES (3, '2026-08-12', 'in', '2026-08-12T01:00:00+00:00', '補打卡', 'pending')"""
@@ -44,10 +60,14 @@ async def test_pending_punch_request_covering_day_not_yet_marked_absent(client, 
 
     await run_absent_auto_mark()
 
-    check = await db.fetchrow(
+    raw = await db.fetchrow(
         "SELECT status FROM attendances WHERE user_id = 3 AND punch_date = $1", pg_date("2026-08-12")
     )
-    assert check is None
+    assert raw is not None
+    assert raw["status"] == "absent"
+
+    resolved = await attendance_effective.resolve_one(3, "2026-08-12")
+    assert resolved["effective_status"] == "absent"
 
 
 async def test_existing_record_not_overwritten(client, db):

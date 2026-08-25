@@ -54,15 +54,6 @@ def _parse_nullable_positive_int(data: dict, field: str, message: str) -> int | 
     return value
 
 
-def _parse_bool(data: dict, field: str, message: str) -> bool:
-    if field not in data or data[field] is None:
-        return False
-    value = data[field]
-    if not isinstance(value, bool):
-        raise validation_error(message)
-    return value
-
-
 def parse_export_request(kind: str, data: dict) -> dict:
     """columns 未提供或空陣列時視為「全選」；提供時僅接受合法欄位鍵，
     不合法欄位一律拒絕（前端不該送出這類請求，出現視為異常，不靜默忽略）。
@@ -90,9 +81,6 @@ def parse_export_request(kind: str, data: dict) -> dict:
     }
     if kind == "attendance":
         filters["user_id"] = _parse_nullable_positive_int(filters_raw, "user_id", "user_id 格式不正確")
-        # v1.4 需求一.3：勾選後回傳原始打卡時間（original_punch_in_time／
-        # original_punch_out_time）而非補打卡覆蓋後的值，見 export.py 的 _project()。
-        filters["raw"] = _parse_bool(filters_raw, "raw", "raw 必須為布林值")
     if kind == "room-bookings":
         filters["room_id"] = _parse_nullable_positive_int(filters_raw, "room_id", "room_id 格式不正確")
 

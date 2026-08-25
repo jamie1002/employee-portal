@@ -65,7 +65,6 @@ function ExportPageContent() {
   const [userId, setUserId] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
-  const [rawAttendance, setRawAttendance] = useState(false);
   const [departments, setDepartments] = useState([]);
   const [users, setUsers] = useState([]);
   const [preview, setPreview] = useState(null);
@@ -92,7 +91,6 @@ function ExportPageContent() {
     setSelectedColumns(COLUMNS_BY_KIND[kind].map(([key]) => key));
     setPreview(null);
     setUserId('');
-    setRawAttendance(false);
   }, [kind]);
 
   // manager 匯出出勤／員工資訊時範圍由後端強制限定為所屬部門，不提供部門下拉；
@@ -110,7 +108,6 @@ function ExportPageContent() {
     }
     if (kind === 'attendance') {
       if (userId) filters.user_id = Number(userId);
-      if (rawAttendance) filters.raw = true;
     }
     return filters;
   }
@@ -235,23 +232,6 @@ function ExportPageContent() {
             </>
           )}
         </div>
-
-        {kind === 'attendance' && (
-          <div>
-            <label className="flex items-center gap-1.5 text-sm text-text-secondary">
-              <input
-                type="checkbox"
-                checked={rawAttendance}
-                onChange={(e) => setRawAttendance(e.target.checked)}
-              />
-              匯出原始出勤資料（上／下班時間改為補打卡覆蓋前的原始打卡時間）
-            </label>
-            <p className="mt-1 text-xs text-text-muted">
-              勾選後僅「上班時間」「下班時間」兩欄改為原始值；「狀態」「工時」欄位一律為修正後結果
-              （系統未落地保存補打卡覆蓋前的狀態與工時）。
-            </p>
-          </div>
-        )}
 
         <div>
           <p className="mb-1 text-xs text-text-muted">欄位</p>

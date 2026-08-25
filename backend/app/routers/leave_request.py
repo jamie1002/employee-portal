@@ -42,12 +42,13 @@ async def review(
     except ValueError:
         raise AppError(404, "找不到該申請單", "NOT_FOUND") from None
 
+    # v1.5：核准不再覆寫 attendances（見 README「出勤資料純衍生」技術決策），
+    # 審核流程純粹是申請單本身的狀態機，不再需要 on_approve 回呼。
     request = await request_review_service.review_request(
         table=TABLE,
         request_id=parsed_id,
         action=payload.get("action"),
         review_note=payload.get("review_note"),
         reviewer=current_user,
-        on_approve=leave_request_service.on_approve,
     )
     return {"request": request}

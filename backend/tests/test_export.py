@@ -177,22 +177,24 @@ async def test_manager_attendance_user_id_within_department_allowed(client):
     assert res.status_code == 200
 
 
-async def test_raw_attendance_export_uses_original_punch_times(client, db):
-    """勾選匯出原始出勤資料時，punch_in_time／punch_out_time 改讀 original_* 欄位。"""
+async def test_attendance_export_reflects_effective_value_after_approved_punch_request(client, db):
+    """v1.5：出勤匯出改走生效值解析——已核准補打卡覆蓋後，匯出的上下班時間應反映
+    申請單的值，即使當天原始出勤列完全不存在（見 attendance_effective.resolve_range()）。
+    """
     from datetime import datetime, timezone
 
     from app.utils.pg_types import pg_date
 
+    target_date = "2026-07-01"  # 週三，落在種子資料既有情境之外，避免互相干擾。
+    await db.execute("DELETE FROM attendances WHERE user_id = 3 AND punch_date = $1", pg_date(target_date))
+    await db.execute("DELETE FROM punch_requests WHERE user_id = 3 AND target_date = $1", pg_date(target_date))
     await db.execute(
-        """INSERT INTO attendances (user_id, punch_date, punch_in_time, punch_out_time,
-                                     original_punch_in_time, original_punch_out_time, status, work_hours)
-           VALUES (3, $1, $2, $3, NULL, NULL, 'normal', 8.00)
-           ON CONFLICT (user_id, punch_date) DO UPDATE SET
-             punch_in_time = EXCLUDED.punch_in_time, punch_out_time = EXCLUDED.punch_out_time,
-             original_punch_in_time = NULL, original_punch_out_time = NULL""",
-        pg_date("2026-08-12"),
-        datetime(2026, 8, 12, 1, 0, tzinfo=timezone.utc),
-        datetime(2026, 8, 12, 10, 0, tzinfo=timezone.utc),
+        """INSERT INTO punch_requests (user_id, target_date, type, requested_in_time, requested_out_time,
+                                        reason, status, reviewer_id, review_note, reviewed_at, created_at)
+           VALUES (3, $1, 'both', $2, $3, '測試', 'approved', 2, '核准', $3, $2)""",
+        pg_date(target_date),
+        datetime(2026, 7, 1, 1, 0, tzinfo=timezone.utc),
+        datetime(2026, 7, 1, 10, 0, tzinfo=timezone.utc),
     )
 
     token = await _login(client, "admin@demo.com", "Admin123!")
@@ -200,14 +202,12 @@ async def test_raw_attendance_export_uses_original_punch_times(client, db):
         "/exports/attendance",
         headers={"Authorization": f"Bearer {token}"},
         json={
-            "filters": {"user_id": 3, "start_date": "2026-08-12", "end_date": "2026-08-12", "raw": True},
-            "columns": ["punch_date", "punch_in_time", "punch_out_time"],
+            "filters": {"user_id": 3, "start_date": target_date, "end_date": target_date},
+            "columns": ["punch_date", "punch_in_time", "punch_out_time", "status"],
         },
     )
     assert res.status_code == 200
-    body = res.json()
-    assert body["columns"][1]["label"] == "上班時間（原始）"
-    assert body["columns"][2]["label"] == "下班時間（原始）"
-    row = body["rows"][0]
-    assert row[1] is None
-    assert row[2] is None
+    row = res.json()["rows"][0]
+    assert row[1] == "2026-07-01 09:00:00"
+    assert row[2] == "2026-07-01 18:00:00"
+    assert row[3] == "normal"

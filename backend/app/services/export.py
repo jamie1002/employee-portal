@@ -7,12 +7,19 @@ import io
 from openpyxl import Workbook
 
 from app.config.settings import settings
-from app.repositories import attendance as attendance_repository
 from app.repositories import room_booking as room_booking_repository
 from app.repositories import user as user_repository
 from app.schemas.export import EXPORT_COLUMNS
+from app.services import attendance_effective
 from app.utils.app_error import AppError
-from app.utils.datetime_utils import to_taipei
+from app.utils.clock import get_virtual_now
+from app.utils.datetime_utils import get_business_date, to_taipei
+
+# 匯出未指定日期篩選時的預設查詢範圍——v1.5 起出勤匯出走 attendance_effective
+# 的生效值解析，需要明確的起訖日期（不像舊版 find_all() 日期參數是選填、省略
+# 即代表不限制）。範圍夠寬以涵蓋任何實際資料，起始日期沒有下限疑慮
+# （查詢只回傳有資料的列，不會因為範圍寬而變慢）。
+_EXPORT_EARLIEST_DATE = "2000-01-01"
 
 
 async def _scope_filters(kind: str, filters: dict, requester: dict) -> dict:
@@ -44,16 +51,33 @@ async def _scope_filters(kind: str, filters: dict, requester: dict) -> dict:
     return scoped
 
 
+async def _resolve_attendance_user_ids(filters: dict) -> list[int]:
+    if filters.get("user_id") is not None:
+        return [filters["user_id"]]
+    members = await user_repository.find_all(department_id=filters.get("department_id"))
+    return [m["id"] for m in members]
+
+
 async def _fetch_rows(kind: str, filters: dict) -> list[dict]:
     if kind == "employees":
         return await user_repository.find_all(department_id=filters.get("department_id"))
     if kind == "attendance":
-        return await attendance_repository.find_all(
-            user_id=filters.get("user_id"),
-            department_id=filters.get("department_id"),
-            start_date=filters.get("start_date"),
-            end_date=filters.get("end_date"),
-        )
+        # v1.5：出勤匯出改走生效值解析（見 attendance_effective.py）——攤平成
+        # EXPORT_COLUMNS["attendance"] 既有的欄位鍵，維持現行匯出欄位定義不變。
+        user_ids = await _resolve_attendance_user_ids(filters)
+        start_date = filters.get("start_date") or _EXPORT_EARLIEST_DATE
+        end_date = filters.get("end_date") or get_business_date(await get_virtual_now(), tz=settings.APP_TIMEZONE)
+        resolved = await attendance_effective.resolve_range(user_ids, start_date, end_date)
+        return [
+            {
+                **r,
+                "punch_in_time": r["effective_punch_in_time"],
+                "punch_out_time": r["effective_punch_out_time"],
+                "status": r["effective_status"],
+                "work_hours": r["effective_work_hours"],
+            }
+            for r in resolved
+        ]
     return await room_booking_repository.find_all_in_range(
         start_date=filters.get("start_date"),
         end_date=filters.get("end_date"),
@@ -62,24 +86,11 @@ async def _fetch_rows(kind: str, filters: dict) -> list[dict]:
     )
 
 
-# v1.4 需求一.3：出勤匯出預設取「修正後紀錄」（補打卡核准 UPSERT 覆蓋後的值）；
-# 勾選「匯出原始出勤資料」時，這兩個欄位改讀 original_punch_in_time／
-# original_punch_out_time（見 upsert_attendance() 對這兩欄的寫入規則），表頭同步標註
-# 「（原始）」避免與修正後的版本混淆。status／work_hours 沒有原始版本可還原
-# （系統從未落地保存補打卡覆蓋前的狀態與工時），一律維持修正後結果。
-_RAW_ATTENDANCE_FIELD_MAP = {"punch_in_time": "original_punch_in_time", "punch_out_time": "original_punch_out_time"}
-_RAW_ATTENDANCE_LABEL_OVERRIDE = {"punch_in_time": "上班時間（原始）", "punch_out_time": "下班時間（原始）"}
-
-
-def _project(rows: list[dict], columns: list[str], raw: bool = False) -> list[list]:
+def _project(rows: list[dict], columns: list[str]) -> list[list]:
     """畫面預覽與 xlsx 下載共用同一份投影結果，故時間欄位在這裡就轉成台北當地時間
     的可讀字串——若只在 build_export_xlsx() 轉，JSON 預覽會秀出 UTC ISO 字串，
     跟下載下來的 xlsx 顯示不一致。"""
-    def _row_value(row: dict, col: str):
-        source_col = _RAW_ATTENDANCE_FIELD_MAP.get(col, col) if raw else col
-        return _to_cell_value(row.get(source_col))
-
-    return [[_row_value(row, col) for col in columns] for row in rows]
+    return [[_to_cell_value(row.get(col)) for col in columns] for row in rows]
 
 
 async def get_export_preview(kind: str, columns: list[str], filters: dict, requester: dict) -> dict:
@@ -88,16 +99,10 @@ async def get_export_preview(kind: str, columns: list[str], filters: dict, reque
     scoped_filters = await _scope_filters(kind, filters, requester)
     rows = await _fetch_rows(kind, scoped_filters)
     labels = EXPORT_COLUMNS[kind]
-    raw = kind == "attendance" and bool(filters.get("raw"))
-
-    def _label(col: str) -> str:
-        if raw and col in _RAW_ATTENDANCE_LABEL_OVERRIDE:
-            return _RAW_ATTENDANCE_LABEL_OVERRIDE[col]
-        return labels[col]
 
     return {
-        "columns": [{"key": c, "label": _label(c)} for c in columns],
-        "rows": _project(rows, columns, raw=raw),
+        "columns": [{"key": c, "label": labels[c]} for c in columns],
+        "rows": _project(rows, columns),
         "total": len(rows),
     }
 

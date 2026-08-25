@@ -1,6 +1,7 @@
 """v1.4 需求五.4：出勤與已核准請假交互影響的端對端測試（HTTP 層）。"""
 from datetime import datetime, timezone
 
+from app.services import attendance_effective
 from app.utils.clock import set_virtual_now
 from app.utils.pg_types import pg_date
 
@@ -72,7 +73,12 @@ async def test_early_leave_flagged_when_punch_out_well_before_normal_end(client,
 
 async def test_pending_punch_recalculated_to_normal_after_half_day_leave_approved(client, db):
     """需求五.4 的完整閉環：員工先打卡被判遲到，事後補請上午假並核准，
-    出勤狀態應被重新計算為 normal（不是永遠卡在 late）。
+    生效狀態應重新計算為 normal（不是永遠卡在 late）。
+
+    v1.5：這個閉環完全在讀取端達成——原始出勤列的 status 永遠停留在打卡當下的
+    'late'（那確實是當時發生的事實，見 README「出勤資料純衍生」技術決策），
+    生效狀態改由 attendance_effective.resolve_one() 讀取時依最新的已核准請假
+    重新判定。
     """
     employee_token = await _login(client, "employee@demo.com", "Employee123!")
     manager_token = await _login(client, "manager@demo.com", "Manager123!")
@@ -88,10 +94,13 @@ async def test_pending_punch_recalculated_to_normal_after_half_day_leave_approve
         f"{PUNCH_DATE}T09:00:00+08:00", f"{PUNCH_DATE}T12:00:00+08:00",
     )
 
-    row = await db.fetchrow(
+    raw = await db.fetchrow(
         "SELECT status FROM attendances WHERE user_id = 3 AND punch_date = $1", pg_date(PUNCH_DATE)
     )
-    assert row["status"] == "normal"
+    assert raw["status"] == "late"  # 原始事實不變
+
+    resolved = await attendance_effective.resolve_one(3, PUNCH_DATE)
+    assert resolved["effective_status"] == "normal"
 
 
 async def test_no_leave_behaviour_unchanged(client, db):
