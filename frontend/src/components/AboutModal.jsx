@@ -1,4 +1,6 @@
-import readmeSource from '../../../README.md?raw';
+// v1.6：改渲染面向使用者的使用手冊，取代直接渲染開發向的 README.md
+// （README 含技術決策與取捨紀錄，對一般使用者是雜訊，見 README 開頭說明）。
+import userGuideSource from '../../../docs/USER_GUIDE.md?raw';
 import { SimpleMarkdown } from './SimpleMarkdown.jsx';
 
 export function AboutModal({ onClose }) {
@@ -16,7 +18,7 @@ export function AboutModal({ onClose }) {
           </button>
         </div>
         <div className="mt-4 overflow-y-auto pr-2">
-          <SimpleMarkdown source={readmeSource} />
+          <SimpleMarkdown source={userGuideSource} />
         </div>
       </div>
     </div>
