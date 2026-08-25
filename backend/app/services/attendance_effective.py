@@ -94,7 +94,7 @@ def resolve_row(
             normal_end = compute_normal_work_end(
                 effective_in, punch_date, work_settings, tz, expected_start, leave_hours
             )
-            effective_is_early_leave = judge_early_leave(effective_out, normal_end, work_settings, workday)
+            effective_is_early_leave = judge_early_leave(effective_out, normal_end, workday)
     else:
         effective_status = "absent"
         effective_work_hours = None

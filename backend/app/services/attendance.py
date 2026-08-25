@@ -207,21 +207,21 @@ def judge_status(
     return "normal" if punch_in_minutes <= deadline_minutes else "late"
 
 
-def judge_early_leave(
-    punch_out_time: datetime | None, normal_end: datetime | None, work_settings: dict, workday: bool
-) -> bool:
-    """純函式：早退判定（v1.4 需求五.3）。非工作日、尚未下班打卡、或無「正常工時結束時間」
-    可比較（如尚未上班打卡）一律視為不早退。午休緩衝時間比照上下班共用同一個
-    grace_period_minutes（使用者明示不新增獨立設定欄位）：
-    punch_out_time < normal_end − grace_period_minutes 才判定早退。截斷微秒再比較的理由
-    同 judge_status()：避免展示虛擬時鐘的實際打卡時間比設定值晚幾十毫秒，讓剛好卡在
-    邊界的下班打卡被誤判早退。
+def judge_early_leave(punch_out_time: datetime | None, normal_end: datetime | None, workday: bool) -> bool:
+    """純函式：早退判定。非工作日、尚未下班打卡、或無「正常工時結束時間」可比較
+    （如尚未上班打卡）一律視為不早退。
+
+    v1.6 修正：早退**不設寬限**——`punch_out_time < normal_end` 即判定早退，沒有任何緩衝。
+    使用者明確澄清：到班的遲到寬限、提早到班的工時起算點都是對的，但一天該做滿的工時
+    （已含請假、補打卡調整後的當日應工時）就是要做滿到 `normal_end` 那一刻，不存在「差
+    幾分鐘也算數」的容許誤差——9:00 上班、17:55 下班不能算沒早退，一定要做到 18:00 整。
+    這與到班寬限（判斷「有沒有嚴重遲到」）是不同性質的規則，不該共用同一組緩衝。
+    截斷到分鐘再比較的理由同 `judge_status()`：避免展示虛擬時鐘的實際打卡時間比設定值
+    晚幾十毫秒，讓剛好卡在邊界的下班打卡被誤判早退。
     """
     if not workday or not punch_out_time or normal_end is None:
         return False
-    grace = timedelta(minutes=work_settings["grace_period_minutes"])
-    threshold = (normal_end - grace).replace(microsecond=0)
-    return _floor_minute(punch_out_time) < threshold
+    return _floor_minute(punch_out_time) < _floor_minute(normal_end)
 
 
 def _floating_lunch_window(
@@ -442,7 +442,7 @@ async def punch_in(user_id: int) -> dict:
         normal_end = compute_normal_work_end(
             punch_in_time, punch_date, work_settings, settings.APP_TIMEZONE, expected_start, leave_hours
         )
-        is_early_leave = judge_early_leave(punch_out_time, normal_end, work_settings, workday)
+        is_early_leave = judge_early_leave(punch_out_time, normal_end, workday)
 
     record = await attendance_repository.upsert_attendance(
         user_id, punch_date, punch_in_time, punch_out_time, status, work_hours, now,
@@ -476,7 +476,7 @@ async def punch_out(user_id: int) -> dict:
         existing["punch_in_time"], punch_date, work_settings, settings.APP_TIMEZONE, workday,
         expected_start=expected_start, leave_hours=leave_hours,
     )
-    is_early_leave = judge_early_leave(punch_out_time, normal_end, work_settings, workday)
+    is_early_leave = judge_early_leave(punch_out_time, normal_end, workday)
 
     record = await attendance_repository.upsert_attendance(
         user_id, punch_date, existing["punch_in_time"], punch_out_time, existing["status"], work_hours, now,

@@ -67,18 +67,21 @@ def test_morning_leave_then_afternoon_punch_normal_and_five_hours():
         taipei("13:06:00"), PUNCH_DATE, SETTINGS, TZ, expected_start=expected_start, leave_hours=3.0
     )
     assert normal_end == taipei("18:06:00")
-    assert not judge_early_leave(taipei("18:06:00"), normal_end, SETTINGS, True)
+    assert not judge_early_leave(taipei("18:06:00"), normal_end, True)
 
 
 def test_early_leave_boundary():
+    """v1.6 修正：早退不設寬限——使用者明確澄清一天要做滿工時到 normal_end 那一刻，
+    不存在「差幾分鐘也算數」的容許誤差（9:00 上班、17:55 下班不能算沒早退，一定要
+    做到 18:00 整）。"""
     normal_end = taipei("18:00:00")
-    # 早退緩衝比照上下班共用同一個 grace_period_minutes（10 分鐘）。
-    assert judge_early_leave(taipei("17:50:00"), normal_end, SETTINGS, True) is False
-    assert judge_early_leave(taipei("17:49:59"), normal_end, SETTINGS, True) is True
+    assert judge_early_leave(taipei("18:00:00"), normal_end, True) is False
+    assert judge_early_leave(taipei("17:59:59"), normal_end, True) is True
+    assert judge_early_leave(taipei("17:55:00"), normal_end, True) is True
 
 
 def test_early_leave_not_applicable_on_holiday_or_without_punch_out():
     normal_end = taipei("18:00:00")
-    assert judge_early_leave(taipei("17:00:00"), normal_end, SETTINGS, False) is False
-    assert judge_early_leave(None, normal_end, SETTINGS, True) is False
-    assert judge_early_leave(taipei("17:00:00"), None, SETTINGS, True) is False
+    assert judge_early_leave(taipei("17:00:00"), normal_end, False) is False
+    assert judge_early_leave(None, normal_end, True) is False
+    assert judge_early_leave(taipei("17:00:00"), None, True) is False
