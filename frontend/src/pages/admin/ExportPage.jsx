@@ -151,7 +151,21 @@ function ExportPageContent() {
   // 匯出場地借用則不受限，比照 admin 提供完整部門下拉。
   const showDepartmentFilter = isAdmin || (isManager && kind === 'room-bookings');
   const isManagerRestricted = isManager && kind !== 'room-bookings';
-  const employeeOptions = isManager ? users.filter((u) => u.department_id === user.department_id) : users;
+  // v1.6：admin 選了部門後，員工下拉也該只列該部門的人（實測回報：選了部門，
+  // 員工下拉仍是全公司）。manager 一律鎖定所屬部門，不受這裡的 departmentId 影響
+  // ——那是既有的權限限制，連動邏輯不能覆蓋它。
+  const employeeOptions = isManager
+    ? users.filter((u) => u.department_id === user.department_id)
+    : departmentId
+      ? users.filter((u) => String(u.department_id) === String(departmentId))
+      : users;
+
+  function handleDepartmentChange(nextDepartmentId) {
+    setDepartmentId(nextDepartmentId);
+    const stillValid =
+      !nextDepartmentId || users.some((u) => String(u.id) === String(userId) && String(u.department_id) === String(nextDepartmentId));
+    if (!stillValid) setUserId('');
+  }
 
   function buildFilters() {
     const filters = {};
@@ -227,7 +241,7 @@ function ExportPageContent() {
               部門
               <select
                 value={departmentId}
-                onChange={(e) => setDepartmentId(e.target.value)}
+                onChange={(e) => handleDepartmentChange(e.target.value)}
                 className="rounded-lg border border-border-subtle bg-surface-900 px-3 py-2 text-sm text-text-primary"
               >
                 <option value="">全公司</option>

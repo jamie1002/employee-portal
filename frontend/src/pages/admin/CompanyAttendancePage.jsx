@@ -35,6 +35,19 @@ function CompanyAttendanceContent() {
     getDepartments().then((data) => setDepartments(data.departments));
   }, []);
 
+  // v1.6：使用者下拉改為隨已選部門連動——選了部門就只列該部門員工，選「全公司」
+  // 才列出全部人（實測回報：目前選了部門後，員工下拉仍列出全公司所有人）。
+  const employeeOptions = departmentId
+    ? users.filter((u) => String(u.department_id) === String(departmentId))
+    : users;
+
+  function handleDepartmentChange(nextDepartmentId) {
+    setDepartmentId(nextDepartmentId);
+    const stillValid =
+      !nextDepartmentId || users.some((u) => String(u.id) === String(userId) && String(u.department_id) === String(nextDepartmentId));
+    if (!stillValid) setUserId('');
+  }
+
   useEffect(() => {
     let cancelled = false;
     setIsLoading(true);
@@ -62,6 +75,24 @@ function CompanyAttendanceContent() {
 
       <div className="glass-panel flex flex-wrap items-end gap-4 rounded-xl p-4">
         <div>
+          <label htmlFor="departmentId" className="mb-1 block text-xs text-text-muted">
+            部門
+          </label>
+          <select
+            id="departmentId"
+            value={departmentId}
+            onChange={(event) => handleDepartmentChange(event.target.value)}
+            className="rounded-lg border border-border-subtle bg-surface-900 px-3 py-2 text-sm text-text-primary"
+          >
+            <option value="">全公司</option>
+            {departments.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
           <label htmlFor="userId" className="mb-1 block text-xs text-text-muted">
             使用者
           </label>
@@ -72,27 +103,9 @@ function CompanyAttendanceContent() {
             className="rounded-lg border border-border-subtle bg-surface-900 px-3 py-2 text-sm text-text-primary"
           >
             <option value="">全部使用者</option>
-            {users.map((u) => (
+            {employeeOptions.map((u) => (
               <option key={u.id} value={u.id}>
                 {u.name}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div>
-          <label htmlFor="departmentId" className="mb-1 block text-xs text-text-muted">
-            部門
-          </label>
-          <select
-            id="departmentId"
-            value={departmentId}
-            onChange={(event) => setDepartmentId(event.target.value)}
-            className="rounded-lg border border-border-subtle bg-surface-900 px-3 py-2 text-sm text-text-primary"
-          >
-            <option value="">全公司</option>
-            {departments.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name}
               </option>
             ))}
           </select>
