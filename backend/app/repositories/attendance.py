@@ -4,7 +4,8 @@ from app.utils.pg_types import pg_date
 
 ATTENDANCE_COLUMNS = """
   id, user_id, to_char(punch_date, 'YYYY-MM-DD') AS punch_date,
-  punch_in_time, punch_out_time, status, work_hours, created_at, updated_at
+  punch_in_time, punch_out_time, status, work_hours, is_early_leave,
+  original_punch_in_time, original_punch_out_time, created_at, updated_at
 """
 
 
@@ -88,7 +89,7 @@ async def find_all(user_id=None, department_id=None, start_date=None, end_date=N
     rows = await query(
         f"""SELECT a.id, a.user_id, u.name AS user_name, u.department_id, d.name AS department_name,
                    to_char(a.punch_date, 'YYYY-MM-DD') AS punch_date,
-                   a.punch_in_time, a.punch_out_time, a.status, a.work_hours
+                   a.punch_in_time, a.punch_out_time, a.status, a.work_hours, a.is_early_leave
             FROM attendances a
             JOIN users u ON u.id = a.user_id
             LEFT JOIN departments d ON d.id = u.department_id
@@ -148,32 +149,40 @@ async def upsert_attendance(
     status: str,
     work_hours,
     now,
+    is_early_leave: bool = False,
     merge: bool = False,
     conn=None,
 ) -> dict:
     """單一入口負責寫入出勤紀錄。merge=False（punchIn/punchOut）先查再 INSERT/UPDATE；
     merge=True（補打卡核准）用 INSERT ... ON CONFLICT DO UPDATE + COALESCE 保留未指定的既有時間欄位，
-    status/work_hours 無條件覆蓋（見 Node 版註解 design 決策 1、4）。
+    status/work_hours/is_early_leave 無條件覆蓋（見 Node 版註解 design 決策 1、4）。
 
     `now` 由呼叫端傳入 get_virtual_now() 算出的值，明確寫入 created_at／updated_at，
     不倚賴資料庫端的 DEFAULT now() 或 updated_at 觸發器（兩者都不知道展示用虛擬時鐘的
     偏移量，見批次三 #19；attendances 的 updated_at 觸發器已在 migration 005 拆除）。
+
+    v1.4：original_punch_in_time／original_punch_out_time 只在 merge=False（實際打卡）
+    路徑寫入，值與當次寫入的 punch_in_time／punch_out_time 完全相同——這代表「真的有打卡」
+    的原始時間。merge=True（補打卡核准覆蓋）路徑刻意不動這兩欄：ON CONFLICT 時不出現在
+    SET 清單裡（保留既有值），首次寫入（沒有既有出勤列、直接由核准建立）則維持 NULL，
+    因為那天根本沒有真正打過卡，沒有原始值可言。
     """
     punch_date_native = pg_date(punch_date)
 
     if merge:
         rows = await _run(
             conn,
-            f"""INSERT INTO attendances (user_id, punch_date, punch_in_time, punch_out_time, status, work_hours, created_at, updated_at)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
+            f"""INSERT INTO attendances (user_id, punch_date, punch_in_time, punch_out_time, status, work_hours, is_early_leave, created_at, updated_at)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
                 ON CONFLICT (user_id, punch_date) DO UPDATE SET
                   punch_in_time  = COALESCE(EXCLUDED.punch_in_time,  attendances.punch_in_time),
                   punch_out_time = COALESCE(EXCLUDED.punch_out_time, attendances.punch_out_time),
                   status         = EXCLUDED.status,
                   work_hours     = EXCLUDED.work_hours,
-                  updated_at     = $7
+                  is_early_leave = EXCLUDED.is_early_leave,
+                  updated_at     = $8
                 RETURNING {ATTENDANCE_COLUMNS}""",
-            user_id, punch_date_native, punch_in_time, punch_out_time, status, work_hours, now,
+            user_id, punch_date_native, punch_in_time, punch_out_time, status, work_hours, is_early_leave, now,
         )
         return dict(rows[0])
 
@@ -183,18 +192,22 @@ async def upsert_attendance(
         rows = await _run(
             conn,
             f"""UPDATE attendances
-                SET punch_in_time = $1, punch_out_time = $2, status = $3, work_hours = $4, updated_at = $5
-                WHERE id = $6
+                SET punch_in_time = $1, punch_out_time = $2, status = $3, work_hours = $4, is_early_leave = $5,
+                    original_punch_in_time = $1, original_punch_out_time = $2, updated_at = $6
+                WHERE id = $7
                 RETURNING {ATTENDANCE_COLUMNS}""",
-            punch_in_time, punch_out_time, status, work_hours, now, existing[0]["id"],
+            punch_in_time, punch_out_time, status, work_hours, is_early_leave, now, existing[0]["id"],
         )
         return dict(rows[0])
 
     rows = await _run(
         conn,
-        f"""INSERT INTO attendances (user_id, punch_date, punch_in_time, punch_out_time, status, work_hours, created_at, updated_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
+        f"""INSERT INTO attendances (
+              user_id, punch_date, punch_in_time, punch_out_time, status, work_hours, is_early_leave,
+              original_punch_in_time, original_punch_out_time, created_at, updated_at
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $3, $4, $8, $8)
             RETURNING {ATTENDANCE_COLUMNS}""",
-        user_id, punch_date_native, punch_in_time, punch_out_time, status, work_hours, now,
+        user_id, punch_date_native, punch_in_time, punch_out_time, status, work_hours, is_early_leave, now,
     )
     return dict(rows[0])

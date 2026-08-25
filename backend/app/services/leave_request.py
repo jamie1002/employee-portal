@@ -2,10 +2,20 @@
 from app.config.settings import settings
 from app.repositories import attendance as attendance_repository
 from app.repositories import holiday as holiday_repository
+from app.repositories import leave_request as leave_request_repository
 from app.repositories import request as request_repository
 from app.repositories import settings as settings_repository
-from app.services.attendance import daily_work_hours
+from app.services.attendance import (
+    calculate_work_hours,
+    compute_expected_start,
+    compute_leave_hours_for_date,
+    compute_normal_work_end,
+    daily_work_hours,
+    judge_early_leave,
+    judge_status,
+)
 from app.services.leave_hours import calculate_leave_hours, calculate_leave_hours_by_day
+from app.services.workday import is_workday
 from app.utils.app_error import AppError
 from app.utils.clock import get_virtual_now
 from app.utils.datetime_utils import to_taipei
@@ -59,8 +69,13 @@ async def on_approve(conn, request: dict) -> None:
     （交易邊界由 request_review.py 的 with_transaction() 提供）。
 
     規則：只有「整天請假」（該日請假時數 >= 當日應工作時數）才把 status 蓋成
-    'on_leave'；半天假等部分時段請假不觸碰當天的出勤紀錄，保留使用者實際打卡產生的
-    原始狀態與工時——請假核准不該覆蓋掉員工當天真的有到班的紀錄。
+    'on_leave'；半天假等部分時段請假保留使用者實際打卡產生的原始出勤時間，但若當天
+    已經有打卡紀錄，v1.4 需求五.4 起會重算 status／work_hours／is_early_leave——這筆
+    請假核准後「當日應到班時間」可能改變（見 attendance.py 的 compute_expected_start()），
+    先前打卡當下算出的遲到／工時判定已經過期，必須以核准後的最新請假狀態重算並覆蓋，
+    否則「先打卡被判遲到 → 事後補請上午假並核准」的狀態永遠修不回來。尚未打卡的日子
+    維持原樣：沒有出勤紀錄可修正，等使用者之後實際打卡時，punch_in()/punch_out() 本就
+    會即時查詢已核准請假並套用正確判定，不需要在這裡搶先處理。
     """
     work_settings = await settings_repository.get_settings(conn=conn)
     tz = settings.APP_TIMEZONE
@@ -76,18 +91,55 @@ async def on_approve(conn, request: dict) -> None:
 
     now = await get_virtual_now(conn=conn)
     for date_str, hours in by_day.items():
-        if hours + 1e-9 < full_day_threshold:
-            continue  # 半天假等部分時段請假：不觸碰當天出勤紀錄。
+        if hours + 1e-9 >= full_day_threshold:
+            rounded_hours = round(hours * 100) / 100
+            await attendance_repository.upsert_attendance(
+                request["user_id"],
+                date_str,
+                None,
+                None,
+                "on_leave",
+                rounded_hours,
+                now,
+                merge=True,
+                conn=conn,
+            )
+            continue
 
-        rounded_hours = round(hours * 100) / 100
-        await attendance_repository.upsert_attendance(
-            request["user_id"],
-            date_str,
-            None,
-            None,
-            "on_leave",
-            rounded_hours,
-            now,
-            merge=True,
-            conn=conn,
-        )
+        await _recalculate_existing_attendance(conn, request["user_id"], date_str, work_settings, tz, now)
+
+
+async def _recalculate_existing_attendance(conn, user_id: int, date_str: str, work_settings: dict, tz: str, now) -> None:
+    """半天假核准後，若當天已有打卡紀錄（punch_in_time 存在），用核准後最新的請假狀態
+    重算 status／work_hours／is_early_leave 並覆蓋；沒有打卡紀錄的日子不動。
+    """
+    existing = await attendance_repository.find_by_user_and_date(user_id, date_str, conn=conn)
+    if not existing or not existing.get("punch_in_time"):
+        return
+
+    workday = await is_workday(date_str, conn=conn)
+    punch_in_time = existing["punch_in_time"]
+    punch_out_time = existing.get("punch_out_time")
+
+    expected_start = None
+    leave_hours = 0.0
+    if workday:
+        leave_intervals = await leave_request_repository.find_approved_intervals_for_date(user_id, date_str, tz, conn=conn)
+        expected_start = compute_expected_start(date_str, work_settings, tz, leave_intervals)
+        leave_hours = compute_leave_hours_for_date(date_str, leave_intervals, work_settings, tz)
+
+    status = judge_status(punch_in_time, work_settings, tz, expected_start) if workday else existing["status"]
+    work_hours = calculate_work_hours(
+        punch_in_time, punch_out_time, date_str, work_settings, tz, workday,
+        expected_start=expected_start, leave_hours=leave_hours,
+    )
+
+    is_early_leave = False
+    if workday and punch_out_time:
+        normal_end = compute_normal_work_end(punch_in_time, date_str, work_settings, tz, expected_start, leave_hours)
+        is_early_leave = judge_early_leave(punch_out_time, normal_end, work_settings, workday)
+
+    await attendance_repository.upsert_attendance(
+        user_id, date_str, None, None, status, work_hours, now,
+        is_early_leave=is_early_leave, merge=True, conn=conn,
+    )
