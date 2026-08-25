@@ -42,3 +42,44 @@ async def test_non_admin_forbidden(client):
 
     assert manager_res.status_code == 403
     assert employee_res.status_code == 403
+
+
+# ------------------------------------------------------------------------
+# v1.4 需求六.1：資料內容預覽 GET /admin/schema/{table}/rows
+# ------------------------------------------------------------------------
+
+async def test_admin_can_preview_table_rows(client):
+    token = await _login(client, "admin@demo.com", "Admin123!")
+    res = await client.get("/admin/schema/departments/rows", headers={"Authorization": f"Bearer {token}"})
+    assert res.status_code == 200
+    body = res.json()
+    assert "id" in body["columns"]
+    assert len(body["rows"]) <= 20
+    assert len(body["rows"]) > 0
+
+
+async def test_preview_rejects_table_outside_allowlist(client):
+    token = await _login(client, "admin@demo.com", "Admin123!")
+    res = await client.get("/admin/schema/demo_clock/rows", headers={"Authorization": f"Bearer {token}"})
+    assert res.status_code == 400
+
+    # 不存在的表名／嘗試夾帶 SQL 也必須被同一道白名單擋下，不得引發 500。
+    res = await client.get(
+        "/admin/schema/users%3B%20DROP%20TABLE%20users--/rows", headers={"Authorization": f"Bearer {token}"}
+    )
+    assert res.status_code == 400
+
+
+async def test_preview_masks_password_hash(client):
+    token = await _login(client, "admin@demo.com", "Admin123!")
+    res = await client.get("/admin/schema/users/rows", headers={"Authorization": f"Bearer {token}"})
+    assert res.status_code == 200
+    body = res.json()
+    password_index = body["columns"].index("password_hash")
+    assert all(row[password_index] == "******" for row in body["rows"])
+
+
+async def test_preview_non_admin_forbidden(client):
+    manager_token = await _login(client, "manager@demo.com", "Manager123!")
+    res = await client.get("/admin/schema/users/rows", headers={"Authorization": f"Bearer {manager_token}"})
+    assert res.status_code == 403

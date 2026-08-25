@@ -16,8 +16,12 @@ INSERT ... ON CONFLICT (user_id, punch_date) DO NOTHING 天然相容，不會互
 
 全部算完後才用 unnest() 一次性批次寫入（而非每天一次 conn.execute()）：這個函式在
 每次展示資料重置、以及本專案每一個 pytest 測試的 fixture 重置時都會整套重跑一次，
-6 位使用者 × 約 80 個工作日 = 數百列，逐列來回資料庫在測試套件規模下會明顯拖慢
+8 位使用者 × 約 80 個工作日 = 數百列，逐列來回資料庫在測試套件規模下會明顯拖慢
 整體執行時間，故改用陣列參數換一次網路來回。
+
+v1.4：不再排除 admin（見需求六.2），管理者帳號現在也會有回填的歷史出勤紀錄；
+回填出的 attendances 同時寫入 original_punch_in_time／original_punch_out_time，
+回填出的已核准請假同時補上 reviewer_id／reviewed_at（見需求六.3，已核准不可無審核者）。
 """
 import random
 from datetime import date, timedelta
@@ -67,10 +71,12 @@ def _build_punch_day(user_id: int, workday: date, work_settings: dict, in_offset
 
     status = judge_status(punch_in_time, work_settings, TZ)
     work_hours = calculate_work_hours(punch_in_time, punch_out_time, punch_date, work_settings, TZ, True)
-    return (user_id, pg_date(punch_date), punch_in_time, punch_out_time, status, work_hours)
+    # original_punch_in_time／original_punch_out_time 與 punch_in_time／punch_out_time 同值：
+    # 回填資料一律模擬「真的有打卡」的情境，沒有補打卡覆蓋的概念。
+    return (user_id, pg_date(punch_date), punch_in_time, punch_out_time, status, work_hours, punch_in_time, punch_out_time)
 
 
-def _build_full_day_leave(user_id: int, workday: date, leave_type: str, work_settings: dict) -> tuple | None:
+def _build_full_day_leave(user_id: int, workday: date, leave_type: str, work_settings: dict, reviewer_id: int) -> tuple | None:
     punch_date = workday.isoformat()
     start_time = zoned_time_to_utc(workday.year, workday.month, workday.day, 9, 0, TZ)
     end_time = zoned_time_to_utc(workday.year, workday.month, workday.day, 18, 0, TZ)
@@ -79,7 +85,18 @@ def _build_full_day_leave(user_id: int, workday: date, leave_type: str, work_set
     hours = round(by_day.get(punch_date, 0.0) * 100) / 100
     if hours <= 0:
         return None
-    return (user_id, pg_date(punch_date), start_time, end_time, hours, leave_type)
+    return (user_id, pg_date(punch_date), start_time, end_time, hours, leave_type, reviewer_id)
+
+
+def _reviewer_for(user: dict, department_managers: dict[int, int]) -> int:
+    """已核准的請假／補打卡不可沒有審核者（見 v1.4 需求六.3）。優先取該員工所屬部門的
+    主管；查不到（無部門、或該員工本身就是部門主管，不能自審）時退回 admin（id=1），
+    admin 對自己送出的申請本就有自審豁免（見 SPEC §3.2）。
+    """
+    manager_id = department_managers.get(user["department_id"])
+    if manager_id and manager_id != user["id"]:
+        return manager_id
+    return 1
 
 
 async def run_backfill(conn) -> None:
@@ -92,7 +109,11 @@ async def run_backfill(conn) -> None:
     holiday_dates = {
         r["d"] for r in await conn.fetch("SELECT to_char(holiday_date, 'YYYY-MM-DD') AS d FROM holidays")
     }
-    users = await conn.fetch("SELECT id, hire_date FROM users WHERE role IN ('employee', 'manager') ORDER BY id")
+    # 不再排除 admin：管理者帳號也該有歷史出勤紀錄可供展示（見 v1.4 需求六.2）。
+    users = await conn.fetch("SELECT id, hire_date, department_id FROM users ORDER BY id")
+    department_managers = {
+        r["id"]: r["manager_id"] for r in await conn.fetch("SELECT id, manager_id FROM departments")
+    }
 
     rng = random.Random(RANDOM_SEED)
     grace_minutes = work_settings["grace_period_minutes"]
@@ -104,6 +125,8 @@ async def run_backfill(conn) -> None:
         start = max(BACKFILL_START, user["hire_date"])
         if start > BACKFILL_END:
             continue  # 到職日晚於整個回填視窗（如展示資料裡剛到職的新人），沒有歷史可回填。
+
+        reviewer_id = _reviewer_for(user, department_managers)
 
         for workday in _iter_workdays(start, BACKFILL_END, holiday_dates):
             roll = rng.random()
@@ -117,18 +140,22 @@ async def run_backfill(conn) -> None:
                 out_offset = rng.randint(0, 20)
                 attendance_rows.append(_build_punch_day(user["id"], workday, work_settings, in_offset, out_offset))
             elif roll < _ABSENT_THRESHOLD:
-                attendance_rows.append((user["id"], pg_date(workday.isoformat()), None, None, "absent", None))
+                attendance_rows.append((user["id"], pg_date(workday.isoformat()), None, None, "absent", None, None, None))
             else:
                 leave_type = rng.choice(LEAVE_TYPES)
-                built = _build_full_day_leave(user["id"], workday, leave_type, work_settings)
+                built = _build_full_day_leave(user["id"], workday, leave_type, work_settings, reviewer_id)
                 if built:
                     leave_rows.append(built)
 
     if attendance_rows:
         await conn.execute(
-            """INSERT INTO attendances (user_id, punch_date, punch_in_time, punch_out_time, status, work_hours)
+            """INSERT INTO attendances (
+                 user_id, punch_date, punch_in_time, punch_out_time, status, work_hours,
+                 original_punch_in_time, original_punch_out_time
+               )
                SELECT * FROM unnest(
-                 $1::int[], $2::date[], $3::timestamptz[], $4::timestamptz[], $5::varchar[], $6::numeric[]
+                 $1::int[], $2::date[], $3::timestamptz[], $4::timestamptz[], $5::varchar[], $6::numeric[],
+                 $7::timestamptz[], $8::timestamptz[]
                )
                ON CONFLICT (user_id, punch_date) DO NOTHING""",
             [r[0] for r in attendance_rows],
@@ -137,24 +164,29 @@ async def run_backfill(conn) -> None:
             [r[3] for r in attendance_rows],
             [r[4] for r in attendance_rows],
             [r[5] for r in attendance_rows],
+            [r[6] for r in attendance_rows],
+            [r[7] for r in attendance_rows],
         )
 
     if leave_rows:
         # 已核准請假：leave_requests 逐筆保留（reason 依 leave_type 對應，不能放進 unnest 陣列的
         # 同一組型別），故這裡改用固定欄位順序展開；reason 直接查表帶入。
+        # reviewer_id 為必填（已核准不可無審核者），reviewed_at 以請假開始時間近似——
+        # 回填資料無從得知真正的審核時間點，用同一個時間點是最合理的近似值。
         reasons = [LEAVE_REASONS[r[5]] for r in leave_rows]
         await conn.execute(
-            """INSERT INTO leave_requests (user_id, leave_type, start_time, end_time, hours, reason, status, created_at)
-               SELECT u, lt, st, et, h, rs, 'approved', st
+            """INSERT INTO leave_requests (user_id, leave_type, start_time, end_time, hours, reason, status, created_at, reviewer_id, reviewed_at)
+               SELECT u, lt, st, et, h, rs, 'approved', st, rv, st
                FROM unnest(
-                 $1::int[], $2::varchar[], $3::timestamptz[], $4::timestamptz[], $5::numeric[], $6::text[]
-               ) AS t(u, lt, st, et, h, rs)""",
+                 $1::int[], $2::varchar[], $3::timestamptz[], $4::timestamptz[], $5::numeric[], $6::text[], $7::int[]
+               ) AS t(u, lt, st, et, h, rs, rv)""",
             [r[0] for r in leave_rows],
             [r[5] for r in leave_rows],
             [r[2] for r in leave_rows],
             [r[3] for r in leave_rows],
             [r[4] for r in leave_rows],
             reasons,
+            [r[6] for r in leave_rows],
         )
         # 比照 leave_request.on_approve() 的整天請假規則：直接把當天出勤蓋成 on_leave。
         await conn.execute(

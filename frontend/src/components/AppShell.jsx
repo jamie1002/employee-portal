@@ -24,7 +24,7 @@ const NAV_ITEMS = [
   { to: '/admin/holidays', label: '國定假日', roles: ['admin'] },
   { to: '/admin/attendance', label: '全公司出勤', roles: ['admin'] },
   { to: '/admin/settings', label: '系統設定', roles: ['admin'] },
-  { to: '/admin/schema', label: '資料庫結構', roles: ['admin'] },
+  { to: '/admin/schema', label: '資料庫管理', roles: ['admin'] },
   { to: '/admin/exports', label: '匯出報表', roles: ['admin', 'manager'] },
 ];
 
