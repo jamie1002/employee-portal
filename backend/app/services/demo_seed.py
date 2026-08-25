@@ -10,7 +10,15 @@ from app.services.attendance import calculate_work_hours
 _SEED_FILE = Path(__file__).resolve().parents[3] / "db" / "seed" / "001_seed.sql"
 
 SALT_ROUNDS = 10
-DEMO_SETTINGS = {"work_start_time": "09:00", "work_end_time": "18:00"}
+# 須與 db/seed/001_seed.sql 寫入 system_settings 的預設值一致（v1.5 起
+# calculate_work_hours() 不再對缺漏欄位提供 fallback，這裡必須給滿全部欄位）。
+DEMO_SETTINGS = {
+    "work_start_time": "09:00",
+    "work_end_time": "18:00",
+    "lunch_start_time": "12:00",
+    "lunch_end_time": "13:00",
+    "grace_period_minutes": 10,
+}
 
 
 def _hash_sync(password: str) -> str:

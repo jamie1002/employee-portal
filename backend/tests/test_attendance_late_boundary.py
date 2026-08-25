@@ -54,11 +54,15 @@ async def test_settings_change_takes_effect_immediately(client):
     assert first.json()["attendance"]["status"] == "normal"
 
     admin_token = await _login(client, "admin@demo.com", "Admin123!")
-    await client.put(
+    settings_res = await client.put(
         "/settings",
         headers={"Authorization": f"Bearer {admin_token}"},
-        json={"work_start_time": "09:00", "work_end_time": "18:00", "grace_period_minutes": 0},
+        json={
+            "work_start_time": "09:00", "work_end_time": "18:00", "grace_period_minutes": 0,
+            "lunch_start_time": "12:00", "lunch_end_time": "13:00",
+        },
     )
+    assert settings_res.status_code == 200
 
     manager_token = await _login(client, "manager@demo.com", "Manager123!")
     second = await client.post(

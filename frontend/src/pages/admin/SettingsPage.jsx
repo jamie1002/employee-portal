@@ -2,14 +2,17 @@ import { useEffect, useRef, useState } from 'react';
 import { getSettings, updateSettings } from '../../api/settings.api.js';
 import { RoleGate } from '../../components/RoleGate.jsx';
 
-// 與後端 backend/src/validators/settings.schema.js 的 END_TIME_MESSAGE 完全一致，
+// 與後端 backend/app/schemas/settings.py 的訊息常數完全一致，
 // 兩處不同步會讓使用者收到矛盾提示（見 spec：前後端驗證訊息一致）。
 const END_TIME_MESSAGE = '下班時間必須晚於上班時間';
+const INTERVAL_ORDER_MESSAGE = '時間區間須符合「上班時間 < 午休開始 < 午休結束 < 下班時間」';
 const DEFAULT_ERROR_MESSAGE = '設定更新失敗，請稍後再試';
 
 function SettingsForm() {
   const [workStartTime, setWorkStartTime] = useState('');
   const [workEndTime, setWorkEndTime] = useState('');
+  const [lunchStartTime, setLunchStartTime] = useState('');
+  const [lunchEndTime, setLunchEndTime] = useState('');
   const [gracePeriodMinutes, setGracePeriodMinutes] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -24,6 +27,8 @@ function SettingsForm() {
         if (cancelled) return;
         setWorkStartTime(settings.work_start_time.slice(0, 5));
         setWorkEndTime(settings.work_end_time.slice(0, 5));
+        setLunchStartTime(settings.lunch_start_time.slice(0, 5));
+        setLunchEndTime(settings.lunch_end_time.slice(0, 5));
         setGracePeriodMinutes(settings.grace_period_minutes);
       })
       .finally(() => {
@@ -45,6 +50,10 @@ function SettingsForm() {
       setError(END_TIME_MESSAGE);
       return;
     }
+    if (!(workStartTime < lunchStartTime && lunchStartTime < lunchEndTime && lunchEndTime < workEndTime)) {
+      setError(INTERVAL_ORDER_MESSAGE);
+      return;
+    }
 
     isSubmittingRef.current = true;
     setIsSubmitting(true);
@@ -53,9 +62,13 @@ function SettingsForm() {
         work_start_time: workStartTime,
         work_end_time: workEndTime,
         grace_period_minutes: Number(gracePeriodMinutes),
+        lunch_start_time: lunchStartTime,
+        lunch_end_time: lunchEndTime,
       });
       setWorkStartTime(settings.work_start_time.slice(0, 5));
       setWorkEndTime(settings.work_end_time.slice(0, 5));
+      setLunchStartTime(settings.lunch_start_time.slice(0, 5));
+      setLunchEndTime(settings.lunch_end_time.slice(0, 5));
       setGracePeriodMinutes(settings.grace_period_minutes);
       setSuccessMessage('設定已更新');
     } catch (err) {
@@ -100,6 +113,36 @@ function SettingsForm() {
             type="time"
             value={workEndTime}
             onChange={(event) => setWorkEndTime(event.target.value)}
+            disabled={isSubmitting}
+            required
+            className="w-full rounded-lg border border-border-subtle bg-surface-900 px-3 py-2 text-text-primary disabled:opacity-50"
+          />
+        </div>
+
+        <div>
+          <label htmlFor="lunchStartTime" className="mb-1 block text-sm text-text-secondary">
+            午休開始時間
+          </label>
+          <input
+            id="lunchStartTime"
+            type="time"
+            value={lunchStartTime}
+            onChange={(event) => setLunchStartTime(event.target.value)}
+            disabled={isSubmitting}
+            required
+            className="w-full rounded-lg border border-border-subtle bg-surface-900 px-3 py-2 text-text-primary disabled:opacity-50"
+          />
+        </div>
+
+        <div>
+          <label htmlFor="lunchEndTime" className="mb-1 block text-sm text-text-secondary">
+            午休結束時間
+          </label>
+          <input
+            id="lunchEndTime"
+            type="time"
+            value={lunchEndTime}
+            onChange={(event) => setLunchEndTime(event.target.value)}
             disabled={isSubmitting}
             required
             className="w-full rounded-lg border border-border-subtle bg-surface-900 px-3 py-2 text-text-primary disabled:opacity-50"
