@@ -540,13 +540,25 @@ async def get_today(user_id: int) -> dict:
 def _matches_status_filter(record: dict, status: str | None) -> bool:
     """v1.5：狀態篩選比對生效值（見 attendance_effective.py）。early_leave／
     missing_punch_out 是衍生判定，不是 status 欄位本身的列舉值，需另外比對
-    對應的布林欄位；其餘直接比對 effective_status。"""
+    對應的布林欄位；其餘直接比對 effective_status。
+
+    v1.6 修正：篩「正常」不該連未打下班卡／早退的日子也一併篩出——這些日子
+    `effective_status` 仍是 `normal`（判定遲到與否跟有沒有打下班卡是兩件事），
+    但畫面上會同時顯示「未打下班卡」或「早退」徽章，篩選結果卻宣稱它是正常，
+    與 AttendanceStatusBadges 的徽章抑制規則（v1.5 批 C）矛盾。
+    """
     if status is None:
         return True
     if status == "early_leave":
         return bool(record.get("effective_is_early_leave"))
     if status == "missing_punch_out":
         return bool(record.get("is_missing_punch_out"))
+    if status == "normal":
+        return (
+            record.get("effective_status") == "normal"
+            and not record.get("effective_is_early_leave")
+            and not record.get("is_missing_punch_out")
+        )
     return record.get("effective_status") == status
 
 

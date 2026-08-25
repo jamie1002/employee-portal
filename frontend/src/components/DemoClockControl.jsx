@@ -75,13 +75,17 @@ export function DemoClockControl() {
       </span>
       <span className="text-text-secondary">展示時鐘</span>
       {virtualNow && <span className="font-mono text-accent-400">{formatDisplay(virtualNow.toISOString())}</span>}
+      {/* v1.6：拿掉原本的 [color-scheme:dark]——那會讓瀏覽器把日曆／時鐘圖示預設畫成
+          淺色，疊上 index.css 新增的全域 filter: invert(1) 會被反轉回深色、
+          在深色底板上又變得看不清楚。現在跟其餘所有 date/time 輸入框一樣，
+          只靠那條全域規則統一處理圖示顏色，不再需要這裡的特例。 */}
       <input
         type="datetime-local"
         value={draft}
         min={MIN_LOCAL}
         max={MAX_LOCAL}
         onChange={(e) => setDraft(e.target.value)}
-        className="[color-scheme:dark] rounded border border-border-strong bg-surface-950 px-1.5 py-0.5 text-text-primary"
+        className="rounded border border-border-strong bg-surface-950 px-1.5 py-0.5 text-text-primary"
       />
       <button
         type="button"

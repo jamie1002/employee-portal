@@ -26,7 +26,7 @@ from app.services.attendance import (
 )
 from app.services.leave_hours import calculate_leave_hours_by_day
 from app.utils.clock import get_virtual_now
-from app.utils.datetime_utils import get_business_date, is_weekend
+from app.utils.datetime_utils import get_business_date, is_weekend, to_taipei
 
 
 def _dates_between(start_date: str, end_date: str) -> list[str]:
@@ -53,9 +53,16 @@ def resolve_row(
     workday: bool,
     today: str,
     user: dict | None = None,
+    has_changes: bool = False,
 ) -> dict:
     """純函式：把一天的「原始出勤列（可能不存在）＋ 該日已核准補打卡／請假資訊」
     解析成生效值。呼叫端須先確定 workday／today／leave_intervals 等上下文。
+
+    `has_changes`（v1.6 新增）：當天是否存在任何狀態（不論待審、已核准、已駁回）
+    的補打卡或請假申請——與 `is_adjusted` 語意不同：`is_adjusted` 只在已核准且
+    真的改動生效值時才為真；`has_changes` 純粹標記「這天有異動申請、畫面上該
+    在日期旁提示一下」，即使申請被駁回、或還在待審核也一樣（實測回報：請假被
+    駁回或補打卡待審核的日子，目前完全看不出來這天有異動過）。
     """
     effective_in = (approved_punch_request or {}).get("requested_in_time") or (raw_row or {}).get("punch_in_time")
     effective_out = (approved_punch_request or {}).get("requested_out_time") or (raw_row or {}).get("punch_out_time")
@@ -106,6 +113,7 @@ def resolve_row(
         "effective_is_early_leave": effective_is_early_leave,
         "is_missing_punch_out": is_missing_punch_out,
         "is_adjusted": is_adjusted,
+        "has_changes": has_changes,
         "has_punched_in": bool(effective_in),
         "has_punched_out": bool(effective_out),
     }
@@ -161,6 +169,22 @@ async def resolve_range(user_ids: list[int], start_date: str, end_date: str) -> 
 
     raw_by_key = {(r["user_id"], r["punch_date"]): r for r in raw_rows}
 
+    # v1.6：不論狀態的補打卡／請假申請目標日期，供標記 has_changes 使用
+    # （對照上面 punch_by_key／intervals_by_user 只收已核准，這裡刻意收全部狀態）。
+    change_dates_by_user: dict[int, set[str]] = defaultdict(set)
+    all_punch_requests = await punch_request_repository.find_target_dates_in_range(user_ids, start_date, end_date)
+    for p in all_punch_requests:
+        change_dates_by_user[p["user_id"]].add(p["target_date"])
+
+    all_leave_rows = await leave_request_repository.find_any_status_intervals_in_range(user_ids, start_date, end_date, tz)
+    for lr in all_leave_rows:
+        lr_start = to_taipei(lr["start_time"], tz)
+        lr_end = to_taipei(lr["end_time"], tz)
+        start_str = max(f"{lr_start.year:04d}-{lr_start.month:02d}-{lr_start.day:02d}", start_date)
+        end_str = min(f"{lr_end.year:04d}-{lr_end.month:02d}-{lr_end.day:02d}", end_date)
+        if start_str <= end_str:
+            change_dates_by_user[lr["user_id"]].update(_dates_between(start_str, end_str))
+
     keys = set(raw_by_key.keys()) | set(punch_by_key.keys())
     for key, hours in leave_hours_by_key.items():
         if hours + 1e-9 >= full_day_threshold:
@@ -185,6 +209,7 @@ async def resolve_range(user_ids: list[int], start_date: str, end_date: str) -> 
                 workday=_is_workday(punch_date),
                 today=today,
                 user=user,
+                has_changes=punch_date in change_dates_by_user.get(user_id, ()),
             )
         )
 

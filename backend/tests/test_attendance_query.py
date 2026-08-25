@@ -99,12 +99,104 @@ async def test_my_records_status_filter_missing_punch_out(client):
         assert r["is_missing_punch_out"] is True
 
 
+async def test_my_records_status_filter_normal_excludes_missing_punch_out(client, db):
+    """v1.6 修正：篩「正常」不該連未打下班卡的日子也篩出——這些日子的
+    effective_status 雖仍是 normal，但同時該顯示「未打下班卡」徽章，篩選結果
+    不該宣稱它是正常（實測回報：從狀態列篩選正常，會篩出未打下班卡的日子）。
+    """
+    from datetime import datetime, timezone
+
+    from app.utils.pg_types import pg_date
+
+    target_date = "2026-07-10"
+    await db.execute("DELETE FROM attendances WHERE user_id = 3 AND punch_date = $1", pg_date(target_date))
+    await db.execute(
+        "INSERT INTO attendances (user_id, punch_date, punch_in_time, status) VALUES (3, $1, $2, 'normal')",
+        pg_date(target_date),
+        datetime(2026, 7, 10, 1, 0, tzinfo=timezone.utc),
+    )
+
+    token = await _login(client, "employee@demo.com", "Employee123!")
+    res = await client.get(
+        "/attendance/me",
+        params={"status": "normal", "start_date": target_date, "end_date": target_date},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert res.status_code == 200
+    assert res.json()["records"] == []
+
+
 async def test_my_records_invalid_status_returns_400(client):
     token = await _login(client, "employee@demo.com", "Employee123!")
     res = await client.get(
         "/attendance/me", params={"status": "not-a-real-status"}, headers={"Authorization": f"Bearer {token}"}
     )
     assert res.status_code == 400
+
+
+# ------------------------------------------------------------------------
+# v1.6 批 F：has_changes——日期旁的異動申請標記，涵蓋所有狀態（不只已核准）
+# ------------------------------------------------------------------------
+
+async def test_has_changes_true_for_day_with_rejected_leave_request(client):
+    """8/10：病假被駁回，但當天仍有真實出勤（遲到）——is_adjusted 為假（沒有核准
+    改動生效值），但 has_changes 該為真（這天確實有一筆請假申請，只是被駁回）。"""
+    token = await _login(client, "employee@demo.com", "Employee123!")
+    res = await client.get(
+        "/attendance/me",
+        params={"start_date": "2026-08-10", "end_date": "2026-08-10"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    records = res.json()["records"]
+    assert len(records) == 1
+    assert records[0]["has_changes"] is True
+    assert records[0]["is_adjusted"] is False
+
+
+async def test_has_changes_true_for_day_with_pending_punch_request(client):
+    """8/17：忘記打上班卡、中午才補打，員工回頭送出待審核的補打卡申請——
+    待審核不影響生效值（is_adjusted 為假），但 has_changes 該為真。"""
+    token = await _login(client, "employee@demo.com", "Employee123!")
+    res = await client.get(
+        "/attendance/me",
+        params={"start_date": "2026-08-17", "end_date": "2026-08-17"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    records = res.json()["records"]
+    assert len(records) == 1
+    assert records[0]["has_changes"] is True
+    assert records[0]["is_adjusted"] is False
+
+
+async def test_has_changes_false_for_ordinary_day_without_any_request(client, db):
+    from datetime import datetime, timezone
+
+    from app.utils.pg_types import pg_date
+
+    target_date = "2026-07-15"
+    await db.execute("DELETE FROM attendances WHERE user_id = 3 AND punch_date = $1", pg_date(target_date))
+    await db.execute("DELETE FROM punch_requests WHERE user_id = 3 AND target_date = $1", pg_date(target_date))
+    await db.execute(
+        "DELETE FROM leave_requests WHERE user_id = 3 AND (start_time::date <= $1 AND end_time::date >= $1)",
+        pg_date(target_date),
+    )
+    await db.execute(
+        "INSERT INTO attendances (user_id, punch_date, punch_in_time, punch_out_time, status, work_hours) "
+        "VALUES (3, $1, $2, $3, 'normal', 8)",
+        pg_date(target_date),
+        datetime(2026, 7, 15, 1, 0, tzinfo=timezone.utc),
+        datetime(2026, 7, 15, 10, 0, tzinfo=timezone.utc),
+    )
+
+    token = await _login(client, "employee@demo.com", "Employee123!")
+    res = await client.get(
+        "/attendance/me",
+        params={"start_date": target_date, "end_date": target_date},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    records = res.json()["records"]
+    assert len(records) == 1
+    assert records[0]["has_changes"] is False
 
 
 async def test_company_records_date_range_and_status_filter(client):

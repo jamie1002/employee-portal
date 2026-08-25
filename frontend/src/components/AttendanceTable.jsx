@@ -144,7 +144,17 @@ export function AttendanceTable({ records, showUser = false, filters }) {
                     {showUser && (
                       <td className="px-4 py-3 text-text-secondary">{record.department_name ?? '—'}</td>
                     )}
-                    <td className="px-4 py-3 text-text-primary">{record.punch_date}</td>
+                    <td className="px-4 py-3 text-text-primary">
+                      {record.punch_date}
+                      {record.has_changes && (
+                        <span
+                          title="當天有補打卡或請假申請"
+                          className="ml-1.5 rounded-full border border-border-strong px-1.5 py-0 text-[10px] text-text-secondary"
+                        >
+                          有異動申請
+                        </span>
+                      )}
+                    </td>
                     <td className="px-4 py-3 text-text-secondary">
                       {formatTime(record.effective_punch_in_time)}
                       {record.is_adjusted && (

@@ -47,3 +47,16 @@ body {
   border: 1px solid var(--color-border-subtle);
   backdrop-filter: blur(12px);
 }
+
+/*
+ * v1.6：date／time／datetime-local 輸入框維持深色底（不改動），但瀏覽器原生的
+ * 日曆／時鐘圖示預設是黑色，疊在深色底板上幾乎看不見（實測回報）。只翻轉圖示
+ * 本身的顏色，不動輸入框背景——DemoClockControl.jsx 既有的 [color-scheme:dark]
+ * 是另一種做法（連帶讓整個原生彈出面板變深色），這裡刻意只處理圖示，影響範圍
+ * 較小、也不需要逐一為每個輸入框加 class。
+ */
+input[type="date"]::-webkit-calendar-picker-indicator,
+input[type="time"]::-webkit-calendar-picker-indicator,
+input[type="datetime-local"]::-webkit-calendar-picker-indicator {
+  filter: invert(1);
+}
