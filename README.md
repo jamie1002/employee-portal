@@ -321,6 +321,47 @@ npm test
   展示資料重置按鈕等關鍵互動元件。
 - **E2E 測試**涵蓋登入流程、補打卡申請、場地借用與 `SPEC.md` §9.2 定義的驗收情境（見 `e2e/`）。
 
+### 已知問題：獨立重跑 pytest 可能卡住或整批報錯（務必先重置 schema）
+
+**症狀**：`pytest` 以獨立 process 執行（例如只想重跑某幾個測試檔快速驗證修好的 bug）時，
+輸出可能出現一長串 `E`（幾乎每個用到 `client` fixture 的測試都報錯），或整個 process
+卡住不動——所有連線池連線都停在 idle／`ClientRead`，好幾分鐘都沒有新的查詢送出，
+不像是資料庫真的在忙（`pg_stat_activity` 查不到任何 active 或被鎖住的查詢）。
+
+**根因**：`backend/tests/helpers/db.py` 的 `_ensure_migrated()` 用**process-local**的
+`_migrated` 旗標判斷是否需要重跑 migration；每次啟動全新的 `pytest` process，這個旗標
+都是 `False`，於是會把 `db/migrations/*.sql` 全部重新執行一次。但 `002_hr_expansion.sql`
+會先把 `attendances_status_check` 收窄成 `('normal','late','absent','holiday_work')`，
+之後 `004_leave_attendance_status.sql` 才放寬加入 `'on_leave'`——如果測試資料庫裡已經
+有**前一次** pytest process 留下的 `status='on_leave'` 資料列（seed／回填資料本就會產生
+這類列），這次重新執行 002 的 `ALTER TABLE ... ADD CONSTRAINT` 會直接違反既有資料，
+拋出 `CheckViolationError`。這個例外發生在幾乎每個測試共用的 `client` fixture 裡，
+所以會連續報錯一長串，且不同執行環境下有時會進一步卡住而非乾淨地整組失敗收場。
+
+這是 migration 執行器本身**不具冪等性**的既有限制（沒有 `schema_migrations` 之類的
+版本追蹤表可判斷「這支 migration 是否已經套用過」），不是單一批次改動造成的迴歸，
+**修這個限制本身已排入獨立的技術債項目，不在本檔案的修訂範圍內**。
+
+**預防規則（務必嚴格遵守，不得因為「只是快速確認一下」而跳過）**：
+在**每一次**啟動全新的 `pytest` process 之前，只要測試資料庫可能已經被前一次 pytest
+process 動過（幾乎所有情況都算），一律先手動清空 schema：
+
+```bash
+python -c "
+import asyncio, asyncpg
+async def main():
+    conn = await asyncpg.connect('postgresql://postgres:postgres@localhost:5433/employee_portal_test')
+    await conn.execute('DROP SCHEMA public CASCADE; CREATE SCHEMA public;')
+    await conn.close()
+asyncio.run(main())
+"
+```
+
+（連線字串請依實際 `.env` 的 `TEST_DATABASE_URL` 調整。）只重跑單一測試檔案、只想
+「順手確認一個小修改」時同樣要做這一步——這正是最容易被跳過、也最容易觸發此問題的
+情境。單一完整測試套件（一次 `pytest` 呼叫內部從頭跑到尾）不受影響，只有「先跑過一次、
+process 結束後、再另外啟動一次 pytest」這種跨 process 的情境才會踩到。
+
 ## 雲端部署
 
 - **前端（Vercel）**：見 `vercel.json`，建置輸出目錄為 `frontend/dist`，並設定 SPA 路由改寫規則。
