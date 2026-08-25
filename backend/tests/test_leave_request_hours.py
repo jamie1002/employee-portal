@@ -89,8 +89,23 @@ def test_pure_weekend_span_is_zero():
 
 
 def test_overtime_does_not_exclude_weekend():
-    hours = calculate_overtime_hours(taipei("2026-03-07T09:00:00"), taipei("2026-03-07T13:00:00"))
+    # 2026-03-07 是週六；區間刻意選在午休之後（13:00–17:00），避免與 v1.6 新增的
+    # 午休扣除規則混在一起，單純驗證「加班時數計算不排除週末」這件事。
+    hours = calculate_overtime_hours(taipei("2026-03-07T13:00:00"), taipei("2026-03-07T17:00:00"), SETTINGS, TZ)
     assert hours == 4
+
+
+def test_overtime_deducts_lunch_overlap():
+    """v1.6 新增：假日出勤橫跨表定午休的加班申請，午休時段不應計入加班時數
+    ——09:00–13:00 扣除 12:00–13:00 的午休重疊，剩 3 小時。"""
+    hours = calculate_overtime_hours(taipei("2026-03-07T09:00:00"), taipei("2026-03-07T13:00:00"), SETTINGS, TZ)
+    assert hours == 3
+
+
+def test_overtime_deducts_full_lunch_when_spanning_it():
+    """08:56–20:56 完整橫跨午休一小時，扣除後應為 11 小時（捨去到 30 分鐘不影響整數）。"""
+    hours = calculate_overtime_hours(taipei("2026-03-07T08:56:00"), taipei("2026-03-07T20:56:00"), SETTINGS, TZ)
+    assert hours == 11
 
 
 def test_holiday_dates_excluded():

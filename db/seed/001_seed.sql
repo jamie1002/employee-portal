@@ -235,6 +235,10 @@ SELECT 3, '病假',
 FROM workdays_past WHERE rn = 10;
 
 -- 加班申請三種狀態皆有樣本：rn=1（已核准）、rn=2（待審核）、rn=3（已駁回）。
+-- v1.6 批 C：開始／結束時刻與時數不再手寫 literal，改由 demoSeed 依當天出勤
+-- （09:05 上班）用 compute_overtime_eligible_start() 與 calculate_overtime_hours()
+-- 實際算出——v1.5 開發期間寫死 18:30／18:00 這類時刻，恰好早於正確算出的最早
+-- 可申請時間（18:35），導致種子資料自己過不了系統剛加上的加班起算點防呆。
 WITH workdays_past AS (
   SELECT d::date AS workday, ROW_NUMBER() OVER (ORDER BY d DESC) AS rn
   FROM generate_series(DATE '2026-08-24' - 60, DATE '2026-08-24' - 1, INTERVAL '1 day') AS d
@@ -243,24 +247,24 @@ WITH workdays_past AS (
 )
 INSERT INTO overtime_requests (user_id, start_time, end_time, hours, reason, status, reviewer_id, review_note, reviewed_at, created_at)
 SELECT 3,
-       (workday + TIME '18:30:00') AT TIME ZONE 'Asia/Taipei',
-       (workday + TIME '20:30:00') AT TIME ZONE 'Asia/Taipei',
-       2, '月結報表製作', 'approved', 2, '加班內容確認無誤，予以核准',
+       (workday + TIME '__OVERTIME_START__:00') AT TIME ZONE 'Asia/Taipei',
+       (workday + TIME '__OVERTIME_2H_END__:00') AT TIME ZONE 'Asia/Taipei',
+       __OVERTIME_2H_HOURS__, '月結報表製作', 'approved', 2, '加班內容確認無誤，予以核准',
        (workday + TIME '21:00:00') AT TIME ZONE 'Asia/Taipei',
        (workday + TIME '17:30:00') AT TIME ZONE 'Asia/Taipei'
 FROM workdays_past WHERE rn = 1
 UNION ALL
 SELECT 3,
-       (workday + TIME '18:00:00') AT TIME ZONE 'Asia/Taipei',
-       (workday + TIME '20:00:00') AT TIME ZONE 'Asia/Taipei',
-       2, '專案上線前準備', 'pending', NULL::int, NULL::text, NULL::timestamptz,
+       (workday + TIME '__OVERTIME_START__:00') AT TIME ZONE 'Asia/Taipei',
+       (workday + TIME '__OVERTIME_2H_END__:00') AT TIME ZONE 'Asia/Taipei',
+       __OVERTIME_2H_HOURS__, '專案上線前準備', 'pending', NULL::int, NULL::text, NULL::timestamptz,
        (workday + TIME '17:00:00') AT TIME ZONE 'Asia/Taipei'
 FROM workdays_past WHERE rn = 2
 UNION ALL
 SELECT 3,
-       (workday + TIME '18:00:00') AT TIME ZONE 'Asia/Taipei',
-       (workday + TIME '19:00:00') AT TIME ZONE 'Asia/Taipei',
-       1, '事由待確認', 'rejected', 2, '事由不夠具體，請重新提出並補充實際工作內容',
+       (workday + TIME '__OVERTIME_START__:00') AT TIME ZONE 'Asia/Taipei',
+       (workday + TIME '__OVERTIME_1H_END__:00') AT TIME ZONE 'Asia/Taipei',
+       __OVERTIME_1H_HOURS__, '事由待確認', 'rejected', 2, '事由不夠具體，請重新提出並補充實際工作內容',
        (workday + INTERVAL '1 day' + TIME '10:00:00') AT TIME ZONE 'Asia/Taipei',
        (workday + TIME '17:45:00') AT TIME ZONE 'Asia/Taipei'
 FROM workdays_past WHERE rn = 3;

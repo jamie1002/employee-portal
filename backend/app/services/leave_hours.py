@@ -1,4 +1,5 @@
 """≒ Node 版 services/leaveHours.service.js。"""
+from datetime import date as date_cls
 from datetime import datetime, timedelta
 
 from app.utils.datetime_utils import to_taipei, zoned_time_to_utc
@@ -59,7 +60,6 @@ def calculate_leave_hours_by_day(
     grace = timedelta(minutes=work_settings["grace_period_minutes"])
 
     by_day: dict[str, float] = {}
-    from datetime import date as date_cls
 
     first_day = date_cls(start_parts.year, start_parts.month, start_parts.day)
     last_day = date_cls(end_parts.year, end_parts.month, end_parts.day)
@@ -103,13 +103,39 @@ def calculate_leave_hours(
     return round(sum(by_day.values()) * 100) / 100
 
 
-def calculate_overtime_hours(start_time: datetime, end_time: datetime) -> float:
-    """純函式：加班時數為區間長度，以 30 分鐘為單位無條件捨去（v1.5 修正）——
-    使用者實測回報 18:40 加班到 21:10 應為完整 2.5 小時，但 v1.4 鎖死起訖時間須
-    對齊整點／半點會直接擋下這筆真實加班區間。改為輸入端不限制，時數計算時捨去
-    到 30 分鐘：150 分鐘 → 2.5 小時；29 分鐘這種不足半小時的零頭不計入。
-    刻意不扣除週末，與請假時數計算規則不共用。
+def calculate_overtime_hours(start_time: datetime, end_time: datetime, work_settings: dict, tz: str) -> float:
+    """純函式：加班時數為區間長度扣除與表定午休重疊的部分後，以 30 分鐘為單位
+    無條件捨去。
+
+    v1.5 訂定 30 分鐘捨去：使用者實測回報 18:40 加班到 21:10 應為完整 2.5 小時，
+    但 v1.4 鎖死起訖時間須對齊整點／半點會直接擋下這筆真實加班區間。改為輸入端
+    不限制，時數計算時捨去到 30 分鐘：150 分鐘 → 2.5 小時；29 分鐘這種不足半
+    小時的零頭不計入。
+
+    v1.6 新增扣除午休重疊：假日出勤 08:56–20:56 這種橫跨表定午休的加班申請，
+    若不扣除，會把休息時間也算成加班（多算 1 小時）。午休固定不浮動——加班
+    沒有「到班時間」的概念可據以浮動，也刻意不扣除週末，與請假時數計算規則
+    各自獨立不共用。
     """
-    minutes = (end_time - start_time).total_seconds() / 60
+    lunch_start_hour, lunch_start_minute = _seconds_to_hm(_time_string_to_seconds(work_settings["lunch_start_time"]))
+    lunch_end_hour, lunch_end_minute = _seconds_to_hm(_time_string_to_seconds(work_settings["lunch_end_time"]))
+
+    total = end_time - start_time
+
+    start_parts = to_taipei(start_time, tz)
+    end_parts = to_taipei(end_time, tz)
+    cursor = date_cls(start_parts.year, start_parts.month, start_parts.day)
+    last_day = date_cls(end_parts.year, end_parts.month, end_parts.day)
+
+    while cursor <= last_day:
+        lunch_start = zoned_time_to_utc(cursor.year, cursor.month, cursor.day, lunch_start_hour, lunch_start_minute, tz)
+        lunch_end = zoned_time_to_utc(cursor.year, cursor.month, cursor.day, lunch_end_hour, lunch_end_minute, tz)
+        overlap_start = max(start_time, lunch_start)
+        overlap_end = min(end_time, lunch_end)
+        if overlap_end > overlap_start:
+            total -= overlap_end - overlap_start
+        cursor += timedelta(days=1)
+
+    minutes = total.total_seconds() / 60
     half_hour_units = int(minutes // 30)
     return half_hour_units / 2

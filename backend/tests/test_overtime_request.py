@@ -19,6 +19,20 @@ async def test_create_success(client):
 
 
 async def test_hours_not_excluded_on_weekend(client):
+    # 區間刻意選在午休之後（13:00–17:00），避免與 v1.6 新增的午休扣除規則混在一起。
+    token = await _login(client, "employee@demo.com", "Employee123!")
+    res = await client.post(
+        "/overtime-requests",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"start_time": "2026-01-10T13:00:00+08:00", "end_time": "2026-01-10T17:00:00+08:00", "reason": "假日支援上線"},
+    )
+    assert res.status_code == 201
+    assert float(res.json()["request"]["hours"]) == 4
+
+
+async def test_hours_deduct_lunch_overlap_across_workday_lunch(client):
+    """v1.6 新增：假日出勤橫跨表定午休的加班申請，午休時段不應計入加班時數
+    ——09:00–13:00 扣除 12:00–13:00 的午休重疊，剩 3 小時。"""
     token = await _login(client, "employee@demo.com", "Employee123!")
     res = await client.post(
         "/overtime-requests",
@@ -26,7 +40,7 @@ async def test_hours_not_excluded_on_weekend(client):
         json={"start_time": "2026-01-10T09:00:00+08:00", "end_time": "2026-01-10T13:00:00+08:00", "reason": "假日支援上線"},
     )
     assert res.status_code == 201
-    assert float(res.json()["request"]["hours"]) == 4
+    assert float(res.json()["request"]["hours"]) == 3
 
 
 async def test_end_before_start_returns_400(client):

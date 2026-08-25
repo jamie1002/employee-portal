@@ -52,11 +52,12 @@ async def _has_pending_request_covering(user_id: int, punch_date: str, tz: str) 
 
 
 async def create(user_id: int, start_time, end_time, reason: str) -> dict:
-    hours = calculate_overtime_hours(start_time, end_time)
+    tz = settings.APP_TIMEZONE
+    work_settings = await settings_repository.get_settings()
+    hours = calculate_overtime_hours(start_time, end_time, work_settings, tz)
     if hours <= 0:
         raise AppError(400, "加班時數不得少於 0.5 小時（30 分鐘）", "OVERTIME_TOO_SHORT")
 
-    tz = settings.APP_TIMEZONE
     punch_date = _to_punch_date(start_time, tz)
 
     if await _has_pending_request_covering(user_id, punch_date, tz):
@@ -68,7 +69,6 @@ async def create(user_id: int, start_time, end_time, reason: str) -> dict:
     # 完全沒有出勤紀錄的日子不擋（可能是主管補登、或該日尚未有任何紀錄）。
     resolved = await attendance_effective.resolve_one(user_id, punch_date)
     if resolved and resolved.get("effective_punch_in_time"):
-        work_settings = await settings_repository.get_settings()
         workday = await is_workday(punch_date)
         expected_start = None
         leave_hours = 0.0

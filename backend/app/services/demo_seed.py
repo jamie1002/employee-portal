@@ -1,11 +1,15 @@
 """≒ Node 版 services/demoSeed.js。"""
 import asyncio
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import bcrypt
 
 from app.db_scripts.backfill_history import run_backfill
-from app.services.attendance import calculate_work_hours
+from app.services.attendance import calculate_work_hours, compute_overtime_eligible_start
+from app.services.leave_hours import calculate_overtime_hours
+from app.utils.datetime_utils import to_taipei
 
 _SEED_FILE = Path(__file__).resolve().parents[3] / "db" / "seed" / "001_seed.sql"
 
@@ -29,9 +33,6 @@ def _demo_work_hours(punch_in_hm: str, punch_out_hm: str) -> float:
     """種子資料的出勤示範時數改由真正的 calculate_work_hours() 算出，確保永遠跟工時計算規則同步。
     日期本身不影響結果，用固定日期即可。
     """
-    from datetime import datetime, timezone
-    from zoneinfo import ZoneInfo
-
     punch_date = "2000-01-01"
     tz = ZoneInfo("Asia/Taipei")
     in_h, in_m = (int(p) for p in punch_in_hm.split(":"))
@@ -39,6 +40,37 @@ def _demo_work_hours(punch_in_hm: str, punch_out_hm: str) -> float:
     punch_in_time = datetime(2000, 1, 1, in_h, in_m, tzinfo=tz).astimezone(timezone.utc)
     punch_out_time = datetime(2000, 1, 1, out_h, out_m, tzinfo=tz).astimezone(timezone.utc)
     return calculate_work_hours(punch_in_time, punch_out_time, punch_date, DEMO_SETTINGS, "Asia/Taipei", True)
+
+
+def _demo_overtime(punch_in_hm: str, duration_hours: float) -> tuple[str, str, float]:
+    """種子資料的加班申請時間改由 compute_overtime_eligible_start() 算出，確保起算點
+    跟隨考勤設定連動、且必然通過 v1.5 新增的加班起算點防呆。
+
+    v1.5 開發期間種子資料把加班開始時間寫死為 18:30／18:00，但當天出勤（09:05 上班／
+    18:10 下班）算出的最早可申請時間是 18:35——種子資料自己過不了系統剛加上的防呆
+    規則（實測回報：8/21 加班申請被自己的種子資料矛盾卡住）。改為以真正到班時間
+    推算起算點，時數也改由 calculate_overtime_hours() 算出，不再手算 literal。
+
+    回傳 (開始時刻 HH:MM, 結束時刻 HH:MM, 時數)，供 SQL 佔位符替換使用。日期本身不
+    影響結果，用固定日期即可。
+    """
+    tz_name = "Asia/Taipei"
+    tz = ZoneInfo(tz_name)
+    punch_date = "2000-01-01"
+    in_h, in_m = (int(p) for p in punch_in_hm.split(":"))
+    punch_in_time = datetime(2000, 1, 1, in_h, in_m, tzinfo=tz).astimezone(timezone.utc)
+
+    eligible_start = compute_overtime_eligible_start(punch_in_time, punch_date, DEMO_SETTINGS, tz_name, True)
+    end_time = eligible_start + timedelta(hours=duration_hours)
+
+    start_parts = to_taipei(eligible_start, tz_name)
+    end_parts = to_taipei(end_time, tz_name)
+    hours = calculate_overtime_hours(eligible_start, end_time, DEMO_SETTINGS, tz_name)
+    return (
+        f"{start_parts.hour:02d}:{start_parts.minute:02d}",
+        f"{end_parts.hour:02d}:{end_parts.minute:02d}",
+        hours,
+    )
 
 
 async def build_seed_sql() -> str:
@@ -60,6 +92,15 @@ async def build_seed_sql() -> str:
     # 中午才臨時打卡）兩個劇本各自需要自己的打卡時間組合，同樣不手算 literal。
     sql = sql.replace("__SICK_DAY_LATE_WORK_HOURS__", str(_demo_work_hours("10:40", "18:10")))
     sql = sql.replace("__FORGOT_PUNCH_WORK_HOURS__", str(_demo_work_hours("14:20", "18:10")))
+
+    # v1.6 批 C：加班申請時間改由當天出勤（09:05 上班）推算起算點，不再手算 literal。
+    overtime_start, overtime_2h_end, overtime_2h_hours = _demo_overtime("09:05", 2)
+    _, overtime_1h_end, overtime_1h_hours = _demo_overtime("09:05", 1)
+    sql = sql.replace("__OVERTIME_START__", overtime_start)
+    sql = sql.replace("__OVERTIME_2H_END__", overtime_2h_end)
+    sql = sql.replace("__OVERTIME_2H_HOURS__", str(overtime_2h_hours))
+    sql = sql.replace("__OVERTIME_1H_END__", overtime_1h_end)
+    sql = sql.replace("__OVERTIME_1H_HOURS__", str(overtime_1h_hours))
     return sql
 
 
