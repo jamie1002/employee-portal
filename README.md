@@ -570,9 +570,70 @@ npm test
 
 ## 雲端部署
 
-- **前端（Vercel）**：見 `vercel.json`，建置輸出目錄為 `frontend/dist`，並設定 SPA 路由改寫規則。
+- **前端（Vercel）**：見 `frontend/vercel.json`，SPA 路由改寫規則。Root Directory 設為
+  `frontend`（見下方「踩坑紀錄」，不要留在專案根目錄）。
 - **後端（Render）**：見 `render.yaml`，`healthCheckPath` 指向 `/api/health`。
 - **資料庫（Neon.tech）**：連線字串自動偵測是否為本機以啟用 SSL，詳見
   `db/migrations/README.md`。
 - 正式環境（`NODE_ENV=production`）若 `CORS_ORIGINS` 未設定或為萬用字元 `*`，應用程式啟動時
   會直接終止，避免以不安全的設定上線（見 `backend/app/config/settings.py`）。
+
+### 首次上線流程
+
+以下所有 `<...>` 都是需要換成你自己實際值的佔位符，**絕不要把 JWT_SECRET、資料庫連線字串這類
+機密值直接寫進任何會進版控的檔案**（`.env` 已被 `.gitignore` 排除，僅此檔可以放真實值）。
+
+1. **推送原始碼到 GitHub**
+   - 安裝並登入 [GitHub CLI](https://cli.github.com/)：`gh auth login --web`。
+   - 若 repo 裡已經有 `.github/workflows/*.yml`（本專案有 CI），預設的 OAuth token 沒有
+     `workflow` scope 會被拒絕推送，需先 `gh auth refresh -h github.com -s workflow` 補授權。
+   - `gh repo create <repo-name> --public --source=. --remote=origin --push`。
+2. **Neon（資料庫）**：建立專案，取得 **pooled connection string**（含 `?sslmode=require`）。
+   本機執行一次 migrate／seed，讓正式庫有初始資料（`DATABASE_URL` 用環境變數暫時覆寫，
+   不需要改動 `.env`）：
+   ```bash
+   DATABASE_URL="<neon-connection-string>" npm run db:migrate
+   DATABASE_URL="<neon-connection-string>" npm run db:seed
+   ```
+3. **Render（後端）**：Dashboard → New → **Blueprint** → 選這個 repo（自動讀取根目錄的
+   `render.yaml`）。手動填入其中標記 `sync: false` 的變數：
+   - `DATABASE_URL`：上一步的 Neon 連線字串
+   - `JWT_SECRET`：自行產生一組高強度亂數字串（例如 `openssl rand -base64 48`），
+     **不要沿用任何文件、範例或先前部署裡出現過的值**
+   - `CORS_ORIGINS`：先填任意佔位值，等第 4 步 Vercel 網址出來後回頭改（見下一點）
+4. **Vercel（前端）**：Add New → Project → 選同一個 repo。
+   - **Root Directory 設為 `frontend`**（見下方「踩坑紀錄」）。
+   - Environment Variables 新增 `VITE_API_BASE_URL` = `https://<render 服務網址>/api`。
+5. 回 Render 把 `CORS_ORIGINS` 改成 Vercel 給的正式網址（不要有結尾斜線），存檔觸發重新部署。
+6. 用 `curl https://<render 服務網址>/api/health` 確認 `"database":"connected"`，再實際打開
+   Vercel 網址走一次登入流程確認前後端與資料庫全部串通。
+
+### CI／CD 的分工
+
+- **CI**（測試）：`.github/workflows/ci.yml`，push／PR 時跑 pytest＋Vitest＋Playwright 三層測試。
+- **CD**（部署）：刻意不另外寫 GitHub Actions 部署腳本——Vercel 與 Render 都原生支援「接上
+  GitHub repo 後，push 到追蹤分支即自動建置部署」，這件事本身就是 CD，兩者疊加只會多一份要
+  維護、卻沒有額外好處的建置流程。
+
+### 踩坑紀錄
+
+- **Vercel 誤判成「多服務」專案**：這是一個用 npm workspaces 的 monorepo（`frontend/`、
+  `backend/` 並存），Vercel 匯入時可能因此判定要用 **Services**（一份 `vercel.json` 裡同時描述
+  多個前後端服務的實驗性功能）並要求對應格式的設定檔。本專案不需要這個功能——後端本來就獨立
+  部署在 Render，Vercel 只需要建置 `frontend/` 這一個 Vite 靜態站。解法是回歸 Vercel 標準的
+  monorepo 做法：把 **Root Directory 設為 `frontend`**，讓 Vercel 把它當成單純的子目錄專案處理
+  （見 [Vercel 官方 monorepo 文件](https://vercel.com/docs/monorepos)），不會再觸發多服務偵測。
+  對應新增了 `frontend/vercel.json`（只含 SPA 的 rewrites 規則）；根目錄那份 `vercel.json`
+  保留供日後若把 Root Directory 改回專案根目錄時使用，兩者不衝突。
+- **Root Directory 改了，Build Command 沒跟著改**：Project Settings → Build and Deployment 的
+  **Build Command** 若還殘留舊的 `npm install && npm run build --workspace frontend`（這是
+  Root Directory 為專案根目錄時才需要的寫法，用來指定「只建置 frontend 這個 workspace」），
+  會出現「`vite build` 本身成功印出 `dist/index.html` 等產物，Vercel 卻回報找不到 Output
+  Directory」的詭異現象——因為 Root Directory 已經是 `frontend`，再疊加 workspace 路徑解析，
+  兩者對不上。修法：把 Build Command 的 Override 關掉，讓 Vercel 使用 Vite 框架偵測到的預設
+  建置指令；Output Directory 維持 `dist` 就好（相對於 Root Directory，不用再寫
+  `frontend/dist`）。
+- **GitHub CLI 的 OAuth token 預設沒有 `workflow` scope**：只要 repo 裡已經有
+  `.github/workflows/*.yml`，第一次 `git push`／`gh repo create --push` 就會被 GitHub 拒絕
+  （`refusing to allow an OAuth App to create or update workflow ... without workflow scope`），
+  需要 `gh auth refresh -h github.com -s workflow` 補授權後才推得上去。
