@@ -169,8 +169,12 @@ async def run_backfill(conn) -> None:
     if leave_rows:
         # 已核准請假：leave_requests 逐筆保留（reason 依 leave_type 對應，不能放進 unnest 陣列的
         # 同一組型別），故這裡改用固定欄位順序展開；reason 直接查表帶入。
-        # reviewer_id 為必填（已核准不可無審核者），reviewed_at 以請假開始時間近似——
-        # 回填資料無從得知真正的審核時間點，用同一個時間點是最合理的近似值。
+        # reviewer_id 為必填（已核准不可無審核者）。
+        #
+        # v1.5 批 F：created_at／reviewed_at 不再等於同一個時間點（那等於零前置時間送出
+        # 又立刻核准，時序上不合理）——改為 created_at＝請假開始時間前 3 天、
+        # reviewed_at＝前 2 天，維持「送出 → 核准 → 開始」的合理先後順序，且兩者都
+        # 早於請假本身開始的時間。
         #
         # v1.5：不再額外 INSERT 一筆 status='on_leave' 的 attendances 列——這幾天本來就
         # 沒有真正的打卡事件，'on_leave' 完全交由 attendance_effective.py 讀取時依據
@@ -178,7 +182,7 @@ async def run_backfill(conn) -> None:
         reasons = [LEAVE_REASONS[r[5]] for r in leave_rows]
         await conn.execute(
             """INSERT INTO leave_requests (user_id, leave_type, start_time, end_time, hours, reason, status, created_at, reviewer_id, reviewed_at)
-               SELECT u, lt, st, et, h, rs, 'approved', st, rv, st
+               SELECT u, lt, st, et, h, rs, 'approved', st - INTERVAL '3 days', rv, st - INTERVAL '2 days'
                FROM unnest(
                  $1::int[], $2::varchar[], $3::timestamptz[], $4::timestamptz[], $5::numeric[], $6::text[], $7::int[]
                ) AS t(u, lt, st, et, h, rs, rv)""",

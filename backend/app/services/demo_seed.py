@@ -56,6 +56,10 @@ async def build_seed_sql() -> str:
     sql = sql.replace("__NEWHIRE_HASH__", newhire_hash)
     sql = sql.replace("__NORMAL_WORK_HOURS__", str(_demo_work_hours("09:05", "18:10")))
     sql = sql.replace("__LATE_WORK_HOURS__", str(_demo_work_hours("09:25", "18:10")))
+    # v1.5 批 F：8/10（病假被駁回、當天仍到班但較晚）與 8/17（忘記打上班卡、
+    # 中午才臨時打卡）兩個劇本各自需要自己的打卡時間組合，同樣不手算 literal。
+    sql = sql.replace("__SICK_DAY_LATE_WORK_HOURS__", str(_demo_work_hours("10:40", "18:10")))
+    sql = sql.replace("__FORGOT_PUNCH_WORK_HOURS__", str(_demo_work_hours("14:20", "18:10")))
     return sql
 
 

@@ -139,6 +139,28 @@ WHERE user_id = 3
     SELECT MIN(punch_date) FROM attendances WHERE user_id = 3
   );
 
+-- v1.5 批 F：8/10（週一，近兩週示範出勤區塊之外）獨立劇本——當天早上身體不適
+-- 送了病假申請（見下方 leave_requests），但被主管駁回、未獲准假，所以當天仍然
+-- 到班，只是比平常晚（10:40），對照「病假被駁回」與「出勤仍正常判定為遲到」
+-- 兩者要能同時成立且互不矛盾。
+INSERT INTO attendances (user_id, punch_date, punch_in_time, punch_out_time, status, work_hours)
+VALUES (
+  3, DATE '2026-08-10',
+  (DATE '2026-08-10' + TIME '10:40:00') AT TIME ZONE 'Asia/Taipei',
+  (DATE '2026-08-10' + TIME '18:10:00') AT TIME ZONE 'Asia/Taipei',
+  'late', __SICK_DAY_LATE_WORK_HOURS__
+);
+
+-- v1.5 批 F：8/17（週一，rn=5）獨立劇本——忘記打上班卡，直到中午才臨時補打
+-- （14:20），下班打卡後系統正確判定遲到；員工回頭送出補打卡申請要求更正為
+-- 實際到公司的時間（見下方 punch_requests 的 rn=5，pending）。這裡覆蓋近兩週
+-- 示範出勤區塊原本套用的預設 09:05/18:10，改成這個劇本專屬的打卡時間。
+UPDATE attendances
+SET punch_in_time = (punch_date + TIME '14:20:00') AT TIME ZONE 'Asia/Taipei',
+    status = 'late',
+    work_hours = __FORGOT_PUNCH_WORK_HOURS__
+WHERE user_id = 3 AND punch_date = DATE '2026-08-17';
+
 -- ------------------------------------------------------------------------
 -- 示範申請單：補打卡 / 請假 / 加班（各狀態皆有樣本）
 -- ------------------------------------------------------------------------
@@ -148,40 +170,38 @@ WHERE user_id = 3
 -- workdays_past／workdays_future 各自算出 DATE '2026-08-24' 前後 60 天內、排除週六日與
 -- holidays 表的工作日清單，供下方以 OFFSET 取第 N 個（0-indexed，故第 N 個工作日用
 -- OFFSET N-1）。
+-- v1.5 批 F：所有申請單一律明確指定 created_at（不再落到 DEFAULT now() 的真實
+-- 牆鐘時間），且保證 created_at < reviewed_at——v1.4 曾因為漏指定 created_at，
+-- 展示重置後畫面上出現「送出 8/25、審核 8/12」這種時序倒置的矛盾（見批 0 修正的
+-- pytest schema 問題以外另一個獨立教訓，不可重蹈覆轍）。
 WITH workdays_past AS (
   SELECT d::date AS workday, ROW_NUMBER() OVER (ORDER BY d DESC) AS rn
   FROM generate_series(DATE '2026-08-24' - 60, DATE '2026-08-24' - 1, INTERVAL '1 day') AS d
   WHERE EXTRACT(ISODOW FROM d) < 6
     AND NOT EXISTS (SELECT 1 FROM holidays h WHERE h.holiday_date = d::date)
 )
--- rn=5（待審核，忘記打上班卡）：既然還在待審核，當日出勤不該存在正常的上班打卡紀錄，
--- 下方緊接的 UPDATE 會把該日出勤改為 absent（TODO：8/17 那天在近兩週示範出勤區塊已有
--- 完整的 09:05/18:10 打卡，這裡只清掉上班卡、留下下班卡，會產生「沒上班卡卻有下班卡」
--- 的不自洽狀態——已知問題，排入 v1.5 批 F 重新設計整套劇本時一併修正，不在本次批次處理）。
--- rn=8（已核准補上下班卡）：系統當機、當天沒有真正打卡，v1.5 起核准不再覆寫
--- attendances（見 README「出勤資料純衍生」技術決策），所以這裡不再需要任何 UPDATE
--- 去模擬「核准後蓋掉出勤紀錄」——生效值改由 attendance_effective.py 讀取時直接依據
--- 這筆已核准補打卡即時算出，不需要、也不應該在 attendances 留下對應的原始列。
-INSERT INTO punch_requests (user_id, target_date, type, requested_in_time, requested_out_time, reason, status, reviewer_id, review_note, reviewed_at)
-SELECT 3, workday, 'in', (workday + TIME '09:00:00') AT TIME ZONE 'Asia/Taipei', NULL,
-       '忘記打卡，當日確實有到公司上班', 'pending', NULL::int, NULL::text, NULL::timestamptz
+-- rn=5（8/17，待審核）：真實動線——當天忘記打上班卡，直到中午才臨時打卡
+-- （見上方 attendances 的 __FORGOT_PUNCH_WORK_HOURS__ 覆蓋，14:20 到班、判定
+-- 遲到），下班打卡後系統跳出遲到狀態，員工回頭申請把上班時間補正為實際到公司
+-- 的時間（09:03）——符合系統規則（沒有上班卡就無法打下班卡），也符合使用者
+-- 描述的「先隨便打、下班才發現遲到、再送補打卡申請」動線。
+-- rn=8（8/12，已核准補上下班卡）：系統當機、當天沒有真正打卡，v1.5 起核准
+-- 不再覆寫 attendances（見 README「出勤資料純衍生」技術決策），生效值改由
+-- attendance_effective.py 讀取時直接依據這筆已核准補打卡即時算出。
+INSERT INTO punch_requests (user_id, target_date, type, requested_in_time, requested_out_time, reason, status, reviewer_id, review_note, reviewed_at, created_at)
+SELECT 3, workday, 'in', (workday + TIME '09:03:00') AT TIME ZONE 'Asia/Taipei', NULL,
+       '中午才發現忘記打上班卡，實際上午 09:03 即已到公司，懇請更正', 'pending',
+       NULL::int, NULL::text, NULL::timestamptz,
+       (workday + TIME '18:20:00') AT TIME ZONE 'Asia/Taipei'
 FROM workdays_past WHERE rn = 5
 UNION ALL
 SELECT 3, workday, 'both',
        (workday + TIME '09:00:00') AT TIME ZONE 'Asia/Taipei',
        (workday + TIME '18:00:00') AT TIME ZONE 'Asia/Taipei',
        '系統當機導致無法打卡', 'approved', 2, '確認當日確實有到班，予以核准',
-       (workday + TIME '19:00:00') AT TIME ZONE 'Asia/Taipei'
+       (workday + TIME '19:00:00') AT TIME ZONE 'Asia/Taipei',
+       (workday + TIME '18:30:00') AT TIME ZONE 'Asia/Taipei'
 FROM workdays_past WHERE rn = 8;
-
--- 呼應上面 rn=5 的補打卡申請：當日出勤沒有真正的上班打卡紀錄，改為 absent。
-UPDATE attendances a
-SET punch_in_time = NULL,
-    status = 'absent',
-    work_hours = NULL
-FROM punch_requests pr
-WHERE pr.user_id = 3 AND pr.type = 'in' AND pr.status = 'pending'
-  AND a.user_id = pr.user_id AND a.punch_date = pr.target_date;
 
 WITH workdays_past AS (
   SELECT d::date AS workday, ROW_NUMBER() OVER (ORDER BY d DESC) AS rn
@@ -194,31 +214,56 @@ WITH workdays_past AS (
   WHERE EXTRACT(ISODOW FROM d) < 6
     AND NOT EXISTS (SELECT 1 FROM holidays h WHERE h.holiday_date = d::date)
 )
-INSERT INTO leave_requests (user_id, leave_type, start_time, end_time, hours, reason, status)
+-- future rn=3（8/27，待審核特休）：提前幾天申請未來的休假，是最常見的真實動線。
+-- past rn=10（8/10，已駁回病假）：病假駁回 + 當天仍到班只是較晚（見上方
+-- attendances 的 __SICK_DAY_LATE_WORK_HOURS__），兩者要能同時成立——早上身體
+-- 不適先送病假申請，主管認為未附就醫證明予以駁回，員工仍照常（較晚）到班。
+INSERT INTO leave_requests (user_id, leave_type, start_time, end_time, hours, reason, status, reviewer_id, review_note, reviewed_at, created_at)
 SELECT 3, '特別休假',
        (workday + TIME '09:00:00') AT TIME ZONE 'Asia/Taipei',
        (workday + TIME '18:00:00') AT TIME ZONE 'Asia/Taipei',
-       8, '安排個人行程', 'pending'
+       8, '安排個人行程', 'pending', NULL::int, NULL::text, NULL::timestamptz,
+       ((workday - 3) + TIME '10:00:00') AT TIME ZONE 'Asia/Taipei'
 FROM workdays_future WHERE rn = 3
 UNION ALL
 SELECT 3, '病假',
        (workday + TIME '09:00:00') AT TIME ZONE 'Asia/Taipei',
        (workday + TIME '13:00:00') AT TIME ZONE 'Asia/Taipei',
-       3, '感冒就醫', 'rejected'
+       3, '感冒就醫', 'rejected', 2, '未檢附就醫證明，予以駁回',
+       (workday + INTERVAL '1 day' + TIME '09:30:00') AT TIME ZONE 'Asia/Taipei',
+       (workday + TIME '08:30:00') AT TIME ZONE 'Asia/Taipei'
 FROM workdays_past WHERE rn = 10;
 
+-- 加班申請三種狀態皆有樣本：rn=1（已核准）、rn=2（待審核）、rn=3（已駁回）。
 WITH workdays_past AS (
   SELECT d::date AS workday, ROW_NUMBER() OVER (ORDER BY d DESC) AS rn
   FROM generate_series(DATE '2026-08-24' - 60, DATE '2026-08-24' - 1, INTERVAL '1 day') AS d
   WHERE EXTRACT(ISODOW FROM d) < 6
     AND NOT EXISTS (SELECT 1 FROM holidays h WHERE h.holiday_date = d::date)
 )
-INSERT INTO overtime_requests (user_id, start_time, end_time, hours, reason, status)
+INSERT INTO overtime_requests (user_id, start_time, end_time, hours, reason, status, reviewer_id, review_note, reviewed_at, created_at)
+SELECT 3,
+       (workday + TIME '18:30:00') AT TIME ZONE 'Asia/Taipei',
+       (workday + TIME '20:30:00') AT TIME ZONE 'Asia/Taipei',
+       2, '月結報表製作', 'approved', 2, '加班內容確認無誤，予以核准',
+       (workday + TIME '21:00:00') AT TIME ZONE 'Asia/Taipei',
+       (workday + TIME '17:30:00') AT TIME ZONE 'Asia/Taipei'
+FROM workdays_past WHERE rn = 1
+UNION ALL
 SELECT 3,
        (workday + TIME '18:00:00') AT TIME ZONE 'Asia/Taipei',
        (workday + TIME '20:00:00') AT TIME ZONE 'Asia/Taipei',
-       2, '專案上線前準備', 'pending'
-FROM workdays_past WHERE rn = 2;
+       2, '專案上線前準備', 'pending', NULL::int, NULL::text, NULL::timestamptz,
+       (workday + TIME '17:00:00') AT TIME ZONE 'Asia/Taipei'
+FROM workdays_past WHERE rn = 2
+UNION ALL
+SELECT 3,
+       (workday + TIME '18:00:00') AT TIME ZONE 'Asia/Taipei',
+       (workday + TIME '19:00:00') AT TIME ZONE 'Asia/Taipei',
+       1, '事由待確認', 'rejected', 2, '事由不夠具體，請重新提出並補充實際工作內容',
+       (workday + INTERVAL '1 day' + TIME '10:00:00') AT TIME ZONE 'Asia/Taipei',
+       (workday + TIME '17:45:00') AT TIME ZONE 'Asia/Taipei'
+FROM workdays_past WHERE rn = 3;
 
 -- ------------------------------------------------------------------------
 -- 示範會議室預約（未來三天）
