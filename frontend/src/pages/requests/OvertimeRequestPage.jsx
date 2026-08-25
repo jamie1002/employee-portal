@@ -59,7 +59,7 @@ export function OvertimeRequestPage() {
       <h2 className="text-xl font-semibold text-text-primary">加班申請</h2>
 
       <form onSubmit={handleSubmit} className="glass-panel space-y-4 rounded-xl p-6">
-        <p className="text-xs text-text-muted">開始／結束時間須為整點或半點（以半小時為單位）</p>
+        <p className="text-xs text-text-muted">時數以 30 分鐘為單位計算，不足 30 分鐘的部分不計入</p>
         {error && <p className="text-sm text-status-danger">{error}</p>}
 
         <div className="flex flex-wrap gap-4">
@@ -83,7 +83,6 @@ export function OvertimeRequestPage() {
             <input
               id="startTime"
               type="time"
-              step="1800"
               required
               value={startTime}
               onChange={(event) => setStartTime(event.target.value)}
@@ -113,7 +112,6 @@ export function OvertimeRequestPage() {
             <input
               id="endTime"
               type="time"
-              step="1800"
               required
               value={endTime}
               onChange={(event) => setEndTime(event.target.value)}

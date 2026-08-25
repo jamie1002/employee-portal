@@ -89,6 +89,12 @@ def calculate_leave_hours(
 
 
 def calculate_overtime_hours(start_time: datetime, end_time: datetime) -> float:
-    """純函式：加班時數即為區間長度，刻意不扣除週末，與請假時數計算規則不共用。"""
-    diff = (end_time - start_time).total_seconds()
-    return round(diff / 3600 * 100) / 100
+    """純函式：加班時數為區間長度，以 30 分鐘為單位無條件捨去（v1.5 修正）——
+    使用者實測回報 18:40 加班到 21:10 應為完整 2.5 小時，但 v1.4 鎖死起訖時間須
+    對齊整點／半點會直接擋下這筆真實加班區間。改為輸入端不限制，時數計算時捨去
+    到 30 分鐘：150 分鐘 → 2.5 小時；29 分鐘這種不足半小時的零頭不計入。
+    刻意不扣除週末，與請假時數計算規則不共用。
+    """
+    minutes = (end_time - start_time).total_seconds() / 60
+    half_hour_units = int(minutes // 30)
+    return half_hour_units / 2
