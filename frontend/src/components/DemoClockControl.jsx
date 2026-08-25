@@ -55,12 +55,14 @@ export function DemoClockControl() {
     setIsSaving(true);
     setError(null);
     try {
-      const { virtual_now } = await setDemoClock(taipeiLocalInputToUtcIso(draft));
-      setVirtualNowIso(virtual_now);
-      setDraft(utcIsoToTaipeiLocalInput(virtual_now));
+      await setDemoClock(taipeiLocalInputToUtcIso(draft));
+      // v1.4 需求五.2：套用後整頁重新載入。畫面上幾乎每個元件（今日打卡狀態、
+      // 本月出勤總覽等）都只在掛載時抓一次資料，時鐘一經調整就會跟展示虛擬時鐘
+      // 的新值脫節（例如切到隔日後 has_punched_in 仍是舊值，導致無法再打卡）；
+      // 逐一幫每個元件加訂閱、重新整理的成本遠高於直接重新整理整頁。
+      window.location.reload();
     } catch (err) {
       setError(err.response?.data?.error?.message || '設定失敗，請稍後再試');
-    } finally {
       setIsSaving(false);
     }
   }

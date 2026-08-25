@@ -1,80 +1,42 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAttendance } from '../hooks/useAttendance.js';
 import { TodayStatusCard } from './TodayStatusCard.jsx';
 import { PunchOutConfirmDialog } from './PunchOutConfirmDialog.jsx';
-import { getSettings } from '../api/settings.api.js';
 
 const LATE_PUNCH_OUT_HOUR = 19;
-const LUNCH_BREAK_MS = 60 * 60 * 1000;
-const OVERTIME_REST_MS = 30 * 60 * 1000;
 const MIN_OVERTIME_MS = 30 * 60 * 1000;
 
-function timeStringToMs(timeString) {
-  const [h, m, s = '0'] = timeString.split(':').map(Number);
-  return (h * 3600 + m * 60 + Number(s)) * 1000;
-}
-
-// 與後端 attendance.py 的 compute_normal_work_end()／compute_overtime_eligible_start()
-// 採同一套邏輯（固定 12:00–13:00 午休；批次三 #16 才改浮動，此處刻意維持與目前後端
-// 行為一致），純粹是「下班打卡前」用來預估是否還值得顯示加班選項的客戶端估算——
-// 正式的加班時數與門檻判斷仍以後端為準，這裡算錯了頂多是多顯示/少顯示一顆按鈕。
-function estimateOvertimeEligibleMs(punchInTime, settings) {
-  const punchIn = new Date(punchInTime);
-  const targetMs = Math.max(
-    timeStringToMs(settings.work_end_time) - timeStringToMs(settings.work_start_time) - LUNCH_BREAK_MS,
-    0
-  );
-  const punchDate = punchIn.toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' });
-  const lunchStart = new Date(`${punchDate}T12:00:00+08:00`);
-  const lunchEnd = new Date(`${punchDate}T13:00:00+08:00`);
-
-  let normalEnd;
-  if (punchIn >= lunchEnd) {
-    normalEnd = new Date(punchIn.getTime() + targetMs);
-  } else if (punchIn >= lunchStart) {
-    normalEnd = new Date(lunchEnd.getTime() + targetMs);
-  } else {
-    const beforeLunchMs = lunchStart.getTime() - punchIn.getTime();
-    normalEnd = beforeLunchMs >= targetMs ? new Date(punchIn.getTime() + targetMs) : new Date(lunchEnd.getTime() + (targetMs - beforeLunchMs));
-  }
-
-  return normalEnd.getTime() + OVERTIME_REST_MS;
-}
-
 // hour12:false 在午夜會回傳 "24" 而非 "0"（見 backend/src/utils/datetime.js 的同款陷阱），
-// 這裡只用來判斷「是否 >= 19 點」，24 一律視為 0 點才正確。
-function isPastLatePunchOutHour() {
+// 這裡只用來判斷「是否 >= 19 點」，24 一律視為 0 點才正確。傳入的是後端回應的
+// punch_out_time（展示虛擬時鐘的值），不是瀏覽器真實時間——這是 v1.4 需求五.1 的修正：
+// 舊版用 new Date() 讀真實時間判斷是否要跳彈窗，虛擬時鐘撥到 21:00 時瀏覽器真實時間
+// 通常還沒到 19 點，彈窗永遠不會跳出來。
+function taipeiHour(isoString) {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: 'Asia/Taipei',
     hour: '2-digit',
     hour12: false,
-  }).formatToParts(new Date());
+  }).formatToParts(new Date(isoString));
   const raw = parts.find((p) => p.type === 'hour')?.value ?? '0';
-  const hour = raw === '24' ? 0 : Number(raw);
-  return hour >= LATE_PUNCH_OUT_HOUR;
+  return raw === '24' ? 0 : Number(raw);
+}
+
+// 加班是否值得顯示「前往申請」選項：後端下班打卡回應已直接帶 overtime_eligible_start
+// （见 attendance.py 的 compute_overtime_eligible_start()，已涵蓋浮動午休與請假交互影響），
+// 不需要再由前端重算一次午休、正常工時等邏輯——舊版的客戶端複刻本就容易與後端規則
+// 脫節（見 v1.3 遺留的固定 12:00–13:00 午休估算，批次三 #16 改浮動後就已經錯誤）。
+function hasEnoughOvertime(attendance) {
+  if (!attendance?.overtime_eligible_start || !attendance?.punch_out_time) return true;
+  const diffMs = new Date(attendance.punch_out_time).getTime() - new Date(attendance.overtime_eligible_start).getTime();
+  return diffMs >= MIN_OVERTIME_MS;
 }
 
 export function PunchPanel() {
   const { today, isLoading, isSubmitting, error, punchIn, punchOut } = useAttendance();
   const navigate = useNavigate();
-  const [showConfirm, setShowConfirm] = useState(false);
+  const [lateAttendance, setLateAttendance] = useState(null);
   const [holidayNotice, setHolidayNotice] = useState(false);
-  const [settings, setSettings] = useState(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    // 讀取失敗時保持 settings 為 null：canApplyOvertime 的計算已對此保守地預設為
-    // true（顯示按鈕），不影響下班打卡本身的主要流程。
-    getSettings()
-      .then((data) => {
-        if (!cancelled) setSettings(data.settings);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   if (isLoading) {
     return <div className="glass-panel rounded-xl p-6 text-text-secondary">載入中...</div>;
@@ -83,47 +45,32 @@ export function PunchPanel() {
   const canPunchIn = !today?.has_punched_in;
   const canPunchOut = today?.has_punched_in && !today?.has_punched_out;
 
-  // 距離加班起算點的可加班時間是否 ≥ 30 分鐘（見批次二 #15）：非工作日沒有「正常工時」，
-  // 起算點就是上班時間本身；設定尚未載入時保守顯示（避免載入瞬間的假陰性）。
-  const canApplyOvertime = (() => {
-    if (!today?.punch_in_time) return true;
-    if (!settings) return true;
-    const eligibleStartMs =
-      today.is_workday === false ? new Date(today.punch_in_time).getTime() : estimateOvertimeEligibleMs(today.punch_in_time, settings);
-    return Date.now() - eligibleStartMs >= MIN_OVERTIME_MS;
-  })();
-
-  // 兩種選擇都會實際完成下班打卡（出勤紀錄要反映真實下班時間），差別只在於
-  // 是否接著導向加班申請頁——不能為了「等使用者選完才打卡」而讓當天出勤停留在
-  // 「有上班沒下班」的不完整狀態。
-  async function completePunchOut() {
+  // v1.4 需求五.1：改為「先完成下班打卡、再詢問這段時間的歸屬」——SPEC §4.1 本來就規定
+  // 兩種選擇都會完成下班打卡（出勤紀錄須反映真實下班時間），不該為了等使用者選完
+  // 才打卡，讓當天出勤停留在「有上班沒下班」的不完整狀態；同時徹底移除依賴瀏覽器
+  // 真實時間的判斷，一律以打卡完成後、後端回傳的 punch_out_time（虛擬時鐘）為準。
+  async function handlePunchOutClick() {
     const attendance = await punchOut();
-    setShowConfirm(false);
-    if (attendance?.is_workday === false) {
+    if (!attendance) return;
+
+    if (attendance.is_workday === false) {
       setHolidayNotice(true);
     }
-    return attendance;
+    if (taipeiHour(attendance.punch_out_time) >= LATE_PUNCH_OUT_HOUR) {
+      setLateAttendance(attendance);
+    }
   }
 
-  function handlePunchOutClick() {
-    if (isPastLatePunchOutHour()) {
-      setShowConfirm(true);
-      return;
-    }
-    completePunchOut();
-  }
-
-  async function handleApplyOvertime() {
-    const attendance = await completePunchOut();
-    if (attendance) {
-      navigate('/requests/overtime/new', {
-        state: {
-          prefillStartTime: attendance.overtime_eligible_start,
-          prefillEndTime: attendance.punch_out_time,
-          prefillReason: '延遲下班加班申請',
-        },
-      });
-    }
+  function handleApplyOvertime() {
+    if (!lateAttendance) return;
+    navigate('/requests/overtime/new', {
+      state: {
+        prefillStartTime: lateAttendance.overtime_eligible_start,
+        prefillEndTime: lateAttendance.punch_out_time,
+        prefillReason: '延遲下班加班申請',
+      },
+    });
+    setLateAttendance(null);
   }
 
   return (
@@ -165,13 +112,11 @@ export function PunchPanel() {
 
       <TodayStatusCard today={today} />
 
-      {showConfirm && (
+      {lateAttendance && (
         <PunchOutConfirmDialog
-          isSubmitting={isSubmitting}
-          onPersonalReason={completePunchOut}
+          onDismiss={() => setLateAttendance(null)}
           onApplyOvertime={handleApplyOvertime}
-          onClose={() => setShowConfirm(false)}
-          canApplyOvertime={canApplyOvertime}
+          canApplyOvertime={hasEnoughOvertime(lateAttendance)}
         />
       )}
     </div>
