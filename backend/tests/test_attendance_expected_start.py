@@ -45,10 +45,12 @@ def test_full_day_leave_pushes_past_end_of_day():
 
 
 def test_judge_status_uses_expected_start_when_provided():
+    # v1.6：判定粒度為分鐘，13:10 這一分鐘內（含 13:10:59）都算 normal，13:11 才算 late。
     expected_start = taipei("13:00:00")
     assert judge_status(taipei("13:06:00"), SETTINGS, TZ, expected_start) == "normal"
     assert judge_status(taipei("13:10:00"), SETTINGS, TZ, expected_start) == "normal"
-    assert judge_status(taipei("13:10:01"), SETTINGS, TZ, expected_start) == "late"
+    assert judge_status(taipei("13:10:59"), SETTINGS, TZ, expected_start) == "normal"
+    assert judge_status(taipei("13:11:00"), SETTINGS, TZ, expected_start) == "late"
 
 
 def test_morning_leave_then_afternoon_punch_normal_and_five_hours():

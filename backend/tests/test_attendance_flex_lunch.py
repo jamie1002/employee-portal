@@ -1,9 +1,14 @@
-"""批次三 #16 + v1.5 重訂：出勤 work_hours 計算的浮動午休與正常工時結束時間封頂。
+"""批次三 #16 + v1.5 重訂 + v1.6 雙向緩衝：出勤 work_hours 計算的浮動午休與正常工時
+結束時間封頂。
 
 v1.5 修正：v1.4 的「從實際上班時間累積滿應工時」模型沒有任何上限，會讓極晚到班的人
 正常工時算到半夜，也會讓 09:23 上班／18:23 下班這種輕微遲到被完整計滿 8 小時
-（實測回報的 bug）。改為「表定下班時間 + min(到班延遲量, grace_period_minutes)」與
+（實測回報的 bug）。改為「表定下班時間 + 到班偏移量」（偏移量值域 [-grace, +grace]）與
 「累積式」兩者取較早值，詳見 attendance.py 的 compute_normal_work_end()。
+
+v1.6 修正：提早到班原本一律 clamp 為 0（午休不跟著提前），導致 08:48 上班、
+12:48 下班被算成 3.2 小時而非 3.00（實際被扣的午休只有 48 分鐘）。改為偏移量
+可為負、且新增 compute_work_start() 作為工時起算點，提早超過緩衝的部分不計入。
 """
 from datetime import datetime
 
@@ -31,11 +36,27 @@ def test_on_time_arrival_lunch_shifts_by_same_offset():
     assert normal_end == taipei("18:10:00")
 
 
-def test_early_arrival_lunch_not_pulled_earlier():
-    # 08:00 上班（早到，偏移 clamp 為 0）→ 午休維持表定 12:00–13:00，不往前推到 11:00。
+def test_early_arrival_lunch_pulled_earlier_but_capped_at_grace():
+    """v1.6 行為變更：08:00 上班（提早 1 小時，遠超緩衝 10 分鐘）→ 偏移封頂在
+    -10 分鐘，午休浮動為 11:50–12:50，正常工時結束為 18:00-10min=17:50
+    （不是把整段提早的時間都算進工時；提早超過緩衝的部分要認列請走加班申請）。
+    """
     normal_end = compute_normal_work_end(taipei("08:00:00"), PUNCH_DATE, SETTINGS, TZ)
-    # 08:00–12:00 的 4h ＋ 13:00–17:00 的 4h = 8h。
-    assert normal_end == taipei("17:00:00")
+    assert normal_end == taipei("17:50:00")
+
+
+def test_moderate_early_arrival_lunch_shifts_by_same_offset():
+    """實測回報的 bug：08:48 上班／12:48 下班，提早 12 分鐘（超出緩衝 10 分鐘），
+    工時起算點墊高到 08:50、午休浮動為 11:50–12:50，工時應為 3.00（現況誤算 3.20）。
+    """
+    hours = calculate_work_hours(taipei("08:48:00"), taipei("12:48:00"), PUNCH_DATE, SETTINGS, TZ, True)
+    assert hours == 3.00
+
+
+def test_slight_early_arrival_within_grace_lunch_shifts_exactly():
+    # 08:55 上班／12:55 下班（提早 5 分鐘，緩衝內，不封頂）→ 午休浮動為 11:55–12:55，工時 3.00。
+    hours = calculate_work_hours(taipei("08:55:00"), taipei("12:55:00"), PUNCH_DATE, SETTINGS, TZ, True)
+    assert hours == 3.00
 
 
 def test_late_arrival_capped_at_grace_not_pushed_to_midnight():
@@ -78,8 +99,8 @@ def test_arrival_past_lunch_end_delay_capped_at_grace():
 
 
 def test_punch_out_after_capped_lunch_window_deducts_full_lunch():
-    """10:00 上班——延遲 1 小時，但浮動午休的偏移量與正常工時封頂共用同一個
-    `compute_arrival_delay()`，同樣封頂在寬限 10 分鐘，午休浮動為 12:10–13:10
+    """10:00 上班——遲到 1 小時，但浮動午休的偏移量與正常工時封頂共用同一個
+    `compute_arrival_offset()`，同樣封頂在寬限 10 分鐘，午休浮動為 12:10–13:10
     （v1.5：不再是舊版未封頂的整整 1 小時偏移，那會把午休推到 13:00–14:00）。
     13:30 下班已晚於浮動後的午休窗，完整 1 小時午休照常扣除：
     (12:10–10:00 的 2h10m) ＋ (13:30–13:10 的 20m) = 2.5h。

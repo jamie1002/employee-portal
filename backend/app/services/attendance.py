@@ -63,23 +63,26 @@ def _scheduled_lunch(punch_date: str, work_settings: dict, tz: str) -> tuple[dat
     )
 
 
-def compute_arrival_delay(
+def compute_arrival_offset(
     punch_in_time: datetime,
     punch_date: str,
     work_settings: dict,
     tz: str,
     expected_start: datetime | None = None,
 ) -> timedelta:
-    """純函式：到班延遲量（v1.5 新增）——正常工時結束時間與浮動午休窗共用的唯一
-    延遲來源，上限固定為 `grace_period_minutes`（跟遲到寬限同一組設定，不新增欄位）。
+    """純函式：到班偏移量（v1.6 由單向的「到班延遲量」改為雙向緩衝）——正常工時
+    結束時間與浮動午休窗共用的唯一偏移來源，值域固定為 `[-grace, +grace]`
+    （`grace_period_minutes`，跟遲到寬限／早退判定同一組設定，不新增欄位）。
+
+    晚到 → 正值，午休與正常工時結束同步往後平移；早到 → 負值，同步往前平移
+    （使用者實測回報：08:48 上班、12:48 下班，若午休不跟著提前，會把「提早到班
+    多做的 12 分鐘」誤算進工時，變成 3.2 小時而非 3.00）。
 
     錨點預設為 `expected_start`（None 時為表定上班時間，含 compute_expected_start()
     的請假調整）；若打卡時間已達「表定」午休開始（不是浮動後的午休，避免循環依賴），
-    錨點改為 max(expected_start, 表定午休結束)——這代表「早上沒到的部分是損失掉，
-    不會把整個上午的缺席都遞延成下午的延遲」。例：無請假、12:02 到班（尚未過表定
-    午休結束）→ 錨點推到 13:00、延遲 clamp 為 0，正常工時結束仍是表定下班時間；
-    13:20 到班（已過午休）→ 錨點 13:00、延遲 20 分鐘，封頂在寬限分鐘數。
-    延遲為負（提早到班）clamp 為 0。
+    錨點改為 max(expected_start, 表定午休結束)，且下限收斂為 0——上午整段已經
+    錯過，那不叫「提早到班」，不該倒給緩衝（例：12:02 到班，錨點推到 13:00，
+    偏移量 clamp 為 0，不會因為「12:02 早於 13:00」而誤判為提早三個多小時）。
     """
     punch_in_time = _floor_minute(punch_in_time)
     if expected_start is None:
@@ -89,14 +92,37 @@ def compute_arrival_delay(
 
     lunch_start, lunch_end = _scheduled_lunch(punch_date, work_settings, tz)
     anchor = expected_start
+    grace = timedelta(minutes=work_settings["grace_period_minutes"])
+    lower_bound = -grace
     if punch_in_time >= lunch_start:
         anchor = max(anchor, lunch_end)
+        lower_bound = timedelta(0)
 
-    delay = punch_in_time - anchor
-    if delay < timedelta(0):
-        return timedelta(0)
-    grace = timedelta(minutes=work_settings["grace_period_minutes"])
-    return min(delay, grace)
+    offset = punch_in_time - anchor
+    return max(lower_bound, min(offset, grace))
+
+
+def compute_work_start(
+    punch_in_time: datetime,
+    punch_date: str,
+    work_settings: dict,
+    tz: str,
+    expected_start: datetime | None = None,
+) -> datetime:
+    """純函式：工時起算點（v1.6 新增）＝ max(實際打卡時間, 應到班時間 + 到班偏移量)。
+
+    偏移量非負時（準點或遲到）恆等於實際打卡時間，既有行為完全不變；只有「早於
+    緩衝窗到班」才會被墊高——提早超過緩衝的部分不計入工時（要認列請走加班申請），
+    這是使用者實測回報的規則：08:48 上班應從 08:50（緩衝 10 分鐘）起算，不是從
+    08:48 起算。
+    """
+    punch_in_time = _floor_minute(punch_in_time)
+    if expected_start is None:
+        expected_start = _scheduled_start(punch_date, work_settings, tz)
+    else:
+        expected_start = _floor_minute(expected_start)
+    offset = compute_arrival_offset(punch_in_time, punch_date, work_settings, tz, expected_start)
+    return max(punch_in_time, expected_start + offset)
 
 
 def compute_expected_start(
@@ -156,23 +182,25 @@ def judge_status(
 ) -> str:
     """純函式。判定邊界為 <=：punch_in_time 等於截止時刻仍視為 normal。僅適用於工作日。
 
-    expected_start 為 None 時採用表定上班時間（沿用既有以「當地時間之時分秒」為準的判斷，
-    不受呼叫端的 punch_date 影響）；有提供時（見 compute_expected_start()，通常是當日有
-    從一早就涵蓋的已核准請假）直接以完整時間點比較，deadline = expected_start + 寬限分鐘。
+    expected_start 為 None 時採用表定上班時間；有提供時（見 compute_expected_start()，
+    通常是當日有從一早就涵蓋的已核准請假）直接以完整時間點比較，
+    deadline = expected_start + 寬限分鐘。
 
-    兩種路徑都先截斷微秒再比較：舊版以「時分秒」為準的判斷本就只有整秒精度（
-    datetime.second 不含微秒），展示虛擬時鐘用 set_virtual_now() 設定後，實際打卡時間
-    會比設定值晚幾十毫秒（HTTP 請求處理耗時），若改用微秒精度比較會讓剛好卡在邊界的
-    打卡被誤判遲到，必須維持與舊版一致的整秒精度。
+    v1.6：兩條路徑一律截斷到「分鐘」再比較（原本無 expected_start 的路徑以秒為
+    粒度比較，會出現同一個「9 點 10 分」因為秒數不同判成不同結果的矛盾，例如
+    09:10:40 判遲到、09:10:00 判正常——這與展示虛擬時鐘打卡帶秒數無關，是規則
+    本身的粒度就該是分鐘，不是秒）。
     """
+    punch_in_time = _floor_minute(punch_in_time)
     if expected_start is not None:
-        deadline = (expected_start + timedelta(minutes=work_settings["grace_period_minutes"])).replace(microsecond=0)
-        return "normal" if punch_in_time.replace(microsecond=0) <= deadline else "late"
+        deadline = _floor_minute(expected_start) + timedelta(minutes=work_settings["grace_period_minutes"])
+        return "normal" if punch_in_time <= deadline else "late"
 
     parts = to_taipei(punch_in_time, tz)
-    punch_in_seconds = parts.hour * 3600 + parts.minute * 60 + parts.second
-    deadline_seconds = _time_string_to_seconds(work_settings["work_start_time"]) + work_settings["grace_period_minutes"] * 60
-    return "normal" if punch_in_seconds <= deadline_seconds else "late"
+    punch_in_minutes = parts.hour * 60 + parts.minute
+    work_start_hour, work_start_minute = _seconds_to_hm(_time_string_to_seconds(work_settings["work_start_time"]))
+    deadline_minutes = work_start_hour * 60 + work_start_minute + work_settings["grace_period_minutes"]
+    return "normal" if punch_in_minutes <= deadline_minutes else "late"
 
 
 def judge_early_leave(
@@ -199,12 +227,13 @@ def _floating_lunch_window(
     tz: str,
     expected_start: datetime | None = None,
 ) -> tuple[datetime, datetime]:
-    """午休區間跟隨到班延遲量浮動（見批次三 #16；v1.5 起偏移量改用
-    `compute_arrival_delay()`，不再是未封頂的原始偏移——延遲超過寬限分鐘的部分視為
-    已經錯過表定午休，不會把午休窗一路往後推到深夜，詳見 README 技術決策）。
+    """午休區間跟隨到班偏移量浮動（見批次三 #16；v1.6 起偏移量改用
+    `compute_arrival_offset()`，可為負——提早到班時午休同步提前，避免把「提早到班
+    多做的時間」誤算進工時；偏移量恆封頂在寬限分鐘數，不會把午休窗一路推到深夜
+    或推到清晨，詳見 README 技術決策）。
     """
     lunch_start, lunch_end = _scheduled_lunch(punch_date, work_settings, tz)
-    offset = compute_arrival_delay(punch_in_time, punch_date, work_settings, tz, expected_start)
+    offset = compute_arrival_offset(punch_in_time, punch_date, work_settings, tz, expected_start)
     return lunch_start + offset, lunch_end + offset
 
 
@@ -235,18 +264,20 @@ def compute_normal_work_end(
     expected_start: datetime | None = None,
     leave_hours: float = 0.0,
 ) -> datetime:
-    """純函式：彈性工時下「今天的正常工時結束時間」，取以下兩者較早者（v1.5 重訂）：
+    """純函式：彈性工時下「今天的正常工時結束時間」，取以下兩者較早者（v1.5 訂定、
+    v1.6 改為雙向緩衝）：
 
-    1. **封頂式**：`表定下班時間 + min(到班延遲量, grace_period_minutes)`——這是實際
-       生效的規則：到班延遲最多只遞延寬限分鐘數的正常工時，超過寬限的遲到不會讓正常
-       工時跟著整段往後平移（v1.4 舊版直接從 punch_in_time 累積滿應工時、沒有任何
-       上限，會讓極晚到班的人正常工時算到半夜；也會讓 09:23 上班／18:23 下班這種
-       輕微遲到被完整計滿 8 小時，兩者都不符合預期）。
-    2. **累積式**（沿用 v1.3 批次三 #16 的邏輯）：從實際 `punch_in_time` 起累積滿
-       「當日應工作時數」，自動跳過浮動午休區間（`_floating_lunch_window()`，其偏移量
-       同樣改用封頂後的到班延遲量）。這一項存在的理由是下午請假、上午提早離開的情境
-       ——例如下午已請假 5 小時、09:02 上班、12:02 下班，累積式會正確給出 12:02（做滿
-       扣假後剩餘的 3 小時就下班，不是早退），單靠封頂式（18:00＋延遲）算不出這件事。
+    1. **封頂式**：`表定下班時間 + 到班偏移量`（偏移量值域 `[-grace, +grace]`，
+       見 `compute_arrival_offset()`）——到班偏移最多只遞延或提前寬限分鐘數的正常
+       工時，超過寬限的部分不會讓正常工時跟著整段平移（v1.4 舊版直接從
+       punch_in_time 累積滿應工時、沒有任何上限，會讓極晚到班的人正常工時算到
+       半夜；也會讓 09:23 上班／18:23 下班這種輕微遲到被完整計滿 8 小時）。
+    2. **累積式**（沿用 v1.3 批次三 #16 的邏輯，v1.6 改以 `compute_work_start()`
+       ——而非原始打卡時間——為起算點）：從工時起算點起累積滿「當日應工作時數」，
+       自動跳過浮動午休區間（`_floating_lunch_window()`，其偏移量同樣改用封頂後的
+       到班偏移量）。這一項存在的理由是下午請假、上午提早離開的情境——例如下午
+       已請假 5 小時、09:02 上班、12:02 下班，累積式會正確給出 12:02（做滿扣假後
+       剩餘的 3 小時就下班，不是早退），單靠封頂式（18:00＋偏移）算不出這件事。
 
     取兩者較小值：多數情境下封頂式較小（限制遲到的影響範圍），下午請假走完全天工時
     的情境則累積式較小（提早算出當天已做完）。
@@ -257,18 +288,19 @@ def compute_normal_work_end(
     else:
         expected_start = _floor_minute(expected_start)
 
-    delay = compute_arrival_delay(punch_in_time, punch_date, work_settings, tz, expected_start)
-    capped_end = _scheduled_end(punch_date, work_settings, tz) + delay
+    offset = compute_arrival_offset(punch_in_time, punch_date, work_settings, tz, expected_start)
+    capped_end = _scheduled_end(punch_date, work_settings, tz) + offset
 
+    work_start = compute_work_start(punch_in_time, punch_date, work_settings, tz, expected_start)
     target = _daily_target(work_settings, leave_hours)
     lunch_start, lunch_end = _floating_lunch_window(punch_in_time, punch_date, work_settings, tz, expected_start)
 
-    if lunch_end <= punch_in_time:
-        cumulative_end = punch_in_time + target
+    if lunch_end <= work_start:
+        cumulative_end = work_start + target
     else:
-        before_lunch = lunch_start - punch_in_time
+        before_lunch = lunch_start - work_start
         if before_lunch >= target:
-            cumulative_end = punch_in_time + target
+            cumulative_end = work_start + target
         else:
             cumulative_end = lunch_end + (target - before_lunch)
 
@@ -286,9 +318,13 @@ def compute_overtime_eligible_start(
 ) -> datetime:
     """純函式：加班需與正常工時間隔至少 30 分鐘。非工作日沒有「正常工時」，
     整段在班時間都待認列，故直接以上班時間本身作為起點。
+
+    v1.6：非工作日分支也先截斷到分鐘（原本直接回傳未截斷的 punch_in_time，
+    是「假日 08:56:37 打卡、申請 08:56 開始加班卻被自己的防呆擋下」的根因——
+    eligible_start 帶著秒數時會比 API 傳入、已截斷的 start_time 還晚）。
     """
     if not workday:
-        return punch_in_time
+        return _floor_minute(punch_in_time)
     normal_end = compute_normal_work_end(punch_in_time, punch_date, work_settings, tz, expected_start, leave_hours)
     return normal_end + OVERTIME_REST
 
@@ -305,7 +341,10 @@ def _effective_work(
     to_time = _floor_minute(to_time)
     if to_time <= from_time:
         return timedelta(0)
-    # from_time 即當日的 punch_in_time：午休區間以此為基準浮動（見 _floating_lunch_window）。
+    # from_time 是工時起算點（見 compute_work_start；非工作日則為原始 punch_in_time），
+    # 午休區間以此為基準浮動（見 _floating_lunch_window）。offset 只取決於原始打卡時間
+    # 與 expected_start 的相對關係，用 from_time 或原始 punch_in_time 呼叫結果恆相同
+    # （work_start 只在「提早到班超過緩衝」時才 ≠ punch_in_time，此時偏移量已鎖在下限）。
     lunch_start, lunch_end = _floating_lunch_window(from_time, punch_date, work_settings, tz, expected_start)
     duration = to_time - from_time
     overlap_start = max(from_time, lunch_start)
@@ -331,6 +370,11 @@ def calculate_work_hours(
 
     v1.5：入口即把 punch_in_time／punch_out_time 截斷到分鐘（見 `_floor_minute()`）——
     實際打卡時間帶秒數，直接相減會得出 2.99 小時這類與人工填表直覺不符的數字。
+
+    v1.6：工作日時區間起點改用 `compute_work_start()` 而非原始 punch_in_time——
+    提早到班超過緩衝的部分不計入工時（見 `compute_work_start()` 的說明）。非工作日
+    沒有「應到班時間」的概念，維持以實際打卡時間為起點，全額計入（否則假日一早
+    就到班反而會被誤套用平日的緩衝上限，白白少算已經實際在班的時間）。
     """
     if not punch_in_time or not punch_out_time:
         return None
@@ -339,12 +383,14 @@ def calculate_work_hours(
     punch_out_time = _floor_minute(punch_out_time)
 
     capped_out_time = punch_out_time
+    work_start = punch_in_time
     if workday:
         normal_end = compute_normal_work_end(punch_in_time, punch_date, work_settings, tz, expected_start, leave_hours)
         if capped_out_time > normal_end:
             capped_out_time = normal_end
+        work_start = compute_work_start(punch_in_time, punch_date, work_settings, tz, expected_start)
 
-    duration = _effective_work(punch_in_time, capped_out_time, punch_date, tz, work_settings, expected_start)
+    duration = _effective_work(work_start, capped_out_time, punch_date, tz, work_settings, expected_start)
     return round(duration.total_seconds() / 3600 * 100) / 100
 
 

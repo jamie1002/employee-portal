@@ -151,7 +151,7 @@ function SettingsForm() {
 
         <div>
           <label htmlFor="gracePeriodMinutes" className="mb-1 block text-sm text-text-secondary">
-            遲到寬限分鐘數
+            緩衝時間（分鐘）
           </label>
           <input
             id="gracePeriodMinutes"
@@ -164,6 +164,9 @@ function SettingsForm() {
             required
             className="w-full rounded-lg border border-border-subtle bg-surface-900 px-3 py-2 text-text-primary disabled:opacity-50"
           />
+          <p className="mt-1 text-xs text-text-secondary">
+            同時作為提早／延後到班、早退判定的雙向緩衝：提早或延後到班在此範圍內，午休與正常下班時間會同步平移；超出範圍的部分不計入正常工時。
+          </p>
         </div>
 
         {error && <p className="text-sm text-status-danger">{error}</p>}

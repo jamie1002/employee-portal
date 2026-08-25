@@ -1,4 +1,10 @@
-"""≒ Node 版 attendance.lateBoundary.test.js。SPEC §9.3 必測邊界：遲到判定。"""
+"""≒ Node 版 attendance.lateBoundary.test.js。SPEC §9.3 必測邊界：遲到判定。
+
+v1.6：判定粒度由「秒」改為「分鐘」——原本以秒為粒度比較，會出現同一個「9 點 10 分」
+因為秒數不同判成不同結果的矛盾（實測回報：09:10:40 判遲到、09:10:00 判正常）。
+截止時刻改成「分鐘」語意：deadline 那一分鐘之內（不論秒數）都算 normal，下一分鐘
+才算 late。
+"""
 from datetime import datetime, timezone
 
 from app.services.attendance import judge_status
@@ -24,14 +30,21 @@ def test_normal_exactly_at_deadline():
     assert judge_status(taipei_time("09:10:00"), DEFAULT_SETTINGS, TIMEZONE) == "normal"
 
 
-def test_late_one_second_after_deadline():
-    assert judge_status(taipei_time("09:10:01"), DEFAULT_SETTINGS, TIMEZONE) == "late"
+def test_normal_anywhere_within_deadline_minute_regardless_of_seconds():
+    """實測回報的 bug：同一個「9 點 10 分」不該因為秒數不同判成不同結果。"""
+    assert judge_status(taipei_time("09:10:40"), DEFAULT_SETTINGS, TIMEZONE) == "normal"
+    assert judge_status(taipei_time("09:10:59"), DEFAULT_SETTINGS, TIMEZONE) == "normal"
+
+
+def test_late_at_next_minute_after_deadline():
+    assert judge_status(taipei_time("09:11:00"), DEFAULT_SETTINGS, TIMEZONE) == "late"
 
 
 def test_zero_grace_period():
     no_grace = {"work_start_time": "09:00:00", "grace_period_minutes": 0}
     assert judge_status(taipei_time("09:00:00"), no_grace, TIMEZONE) == "normal"
-    assert judge_status(taipei_time("09:00:01"), no_grace, TIMEZONE) == "late"
+    assert judge_status(taipei_time("09:00:59"), no_grace, TIMEZONE) == "normal"
+    assert judge_status(taipei_time("09:01:00"), no_grace, TIMEZONE) == "late"
 
 
 async def _login(client, email, password):

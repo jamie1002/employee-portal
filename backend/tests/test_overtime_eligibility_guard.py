@@ -107,6 +107,31 @@ async def test_overtime_blocked_by_pending_punch_request(client, db):
     assert res.json()["error"]["code"] == "PENDING_REQUEST_BLOCKS_OVERTIME"
 
 
+async def test_overtime_eligible_start_floored_on_non_workday(client, db):
+    """v1.6 修正：假日出勤打卡帶秒數（08:56:37）時，非工作日的
+    compute_overtime_eligible_start() 原本直接回傳未截斷的值，導致申請
+    08:56（已由前端／schema 截斷至分鐘）開始的加班會被自己的防呆擋下並顯示
+    「加班最早可從 08:56 開始申請」這種自相矛盾的訊息。截斷至分鐘後應可正常送出。
+    """
+    holiday_date = "2026-08-29"  # 週六
+    token = await _login(client, "employee@demo.com", "Employee123!")
+    await db.execute("DELETE FROM attendances WHERE user_id = 3 AND punch_date = $1", pg_date(holiday_date))
+
+    await set_virtual_now(datetime(2026, 8, 29, 0, 56, 37, tzinfo=timezone.utc))  # 台北 08:56:37
+    await client.post("/attendance/punch-in", headers={"Authorization": f"Bearer {token}"})
+
+    res = await client.post(
+        "/overtime-requests",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "start_time": f"{holiday_date}T08:56:00+08:00",
+            "end_time": f"{holiday_date}T10:56:00+08:00",
+            "reason": "假日支援",
+        },
+    )
+    assert res.status_code == 201
+
+
 async def test_overtime_not_blocked_when_no_attendance_record(client, db):
     """完全沒有出勤紀錄的日子不擋（可能是主管補登，或該日尚未有任何紀錄）。"""
     token = await _login(client, "employee@demo.com", "Employee123!")
