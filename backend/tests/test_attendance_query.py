@@ -75,3 +75,46 @@ async def test_company_forbidden_for_employee_and_manager(client):
     manager_res = await client.get("/attendance", headers={"Authorization": f"Bearer {manager_token}"})
     assert employee_res.status_code == 403
     assert manager_res.status_code == 403
+
+
+# ------------------------------------------------------------------------
+# v1.5：狀態篩選比對生效值（見 attendance_effective.py）
+# ------------------------------------------------------------------------
+
+async def test_my_records_status_filter_matches_effective_status(client):
+    token = await _login(client, "employee@demo.com", "Employee123!")
+    res = await client.get("/attendance/me", params={"status": "late"}, headers={"Authorization": f"Bearer {token}"})
+    assert res.status_code == 200
+    assert len(res.json()["records"]) > 0
+    assert all(r["effective_status"] == "late" for r in res.json()["records"])
+
+
+async def test_my_records_status_filter_missing_punch_out(client):
+    token = await _login(client, "employee@demo.com", "Employee123!")
+    res = await client.get(
+        "/attendance/me", params={"status": "missing_punch_out"}, headers={"Authorization": f"Bearer {token}"}
+    )
+    assert res.status_code == 200
+    for r in res.json()["records"]:
+        assert r["is_missing_punch_out"] is True
+
+
+async def test_my_records_invalid_status_returns_400(client):
+    token = await _login(client, "employee@demo.com", "Employee123!")
+    res = await client.get(
+        "/attendance/me", params={"status": "not-a-real-status"}, headers={"Authorization": f"Bearer {token}"}
+    )
+    assert res.status_code == 400
+
+
+async def test_company_records_date_range_and_status_filter(client):
+    token = await _login(client, "admin@demo.com", "Admin123!")
+    res = await client.get(
+        "/attendance",
+        params={"start_date": "2026-08-01", "end_date": "2026-08-23", "status": "normal"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert res.status_code == 200
+    for r in res.json()["records"]:
+        assert "2026-08-01" <= r["punch_date"] <= "2026-08-23"
+        assert r["effective_status"] == "normal"

@@ -3,20 +3,9 @@ import { Link } from 'react-router-dom';
 import { getMyPunchRequests, getMyLeaveRequests, getMyOvertimeRequests } from '../../api/requests.api.js';
 import { RequestTable } from '../../components/RequestTable.jsx';
 import { RequestStatusCell } from '../../components/RequestStatusCell.jsx';
+import { formatDateTime } from '../../utils/datetime.js';
 
 const PUNCH_TYPE_LABEL = { in: '補上班卡', out: '補下班卡', both: '補上下班卡' };
-
-function formatDateTime(isoString) {
-  if (!isoString) return '—';
-  return new Date(isoString).toLocaleString('zh-TW', {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-    timeZone: 'Asia/Taipei',
-  });
-}
 
 const TABS = [
   {

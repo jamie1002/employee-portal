@@ -468,7 +468,22 @@ async def get_today(user_id: int) -> dict:
     return {**resolved, "is_workday": workday}
 
 
-async def get_my_records(user_id: int, start_date=None, end_date=None, page: int = 1, page_size: int = 20) -> dict:
+def _matches_status_filter(record: dict, status: str | None) -> bool:
+    """v1.5：狀態篩選比對生效值（見 attendance_effective.py）。early_leave／
+    missing_punch_out 是衍生判定，不是 status 欄位本身的列舉值，需另外比對
+    對應的布林欄位；其餘直接比對 effective_status。"""
+    if status is None:
+        return True
+    if status == "early_leave":
+        return bool(record.get("effective_is_early_leave"))
+    if status == "missing_punch_out":
+        return bool(record.get("is_missing_punch_out"))
+    return record.get("effective_status") == status
+
+
+async def get_my_records(
+    user_id: int, start_date=None, end_date=None, status: str | None = None, page: int = 1, page_size: int = 20
+) -> dict:
     """v1.5：生效值改於讀取時 join 已核准申請單即時算出（見 attendance_effective.py），
     分頁隨之從 SQL 移到應用層——量體以「每人每月約 22 個工作日」計，全量撈回後
     切頁沒有效能疑慮（見 README 技術決策）。
@@ -478,13 +493,14 @@ async def get_my_records(user_id: int, start_date=None, end_date=None, page: int
     all_records = await attendance_effective.resolve_range(
         [user_id], start_date or EARLIEST_QUERY_DATE, end_date or LATEST_QUERY_DATE
     )
-    total = len(all_records)
+    filtered = [r for r in all_records if _matches_status_filter(r, status)]
+    total = len(filtered)
     start = (page - 1) * page_size
-    records = all_records[start : start + page_size]
+    records = filtered[start : start + page_size]
     return {"records": records, "total": total, "page": page, "page_size": page_size}
 
 
-async def get_all(user_id=None, department_id=None, start_date=None, end_date=None) -> list[dict]:
+async def get_all(user_id=None, department_id=None, start_date=None, end_date=None, status: str | None = None) -> list[dict]:
     from app.repositories import user as user_repository
     from app.services import attendance_effective
 
@@ -493,6 +509,7 @@ async def get_all(user_id=None, department_id=None, start_date=None, end_date=No
     else:
         members = await user_repository.find_all(department_id=department_id)
         user_ids = [m["id"] for m in members]
-    return await attendance_effective.resolve_range(
+    all_records = await attendance_effective.resolve_range(
         user_ids, start_date or EARLIEST_QUERY_DATE, end_date or LATEST_QUERY_DATE
     )
+    return [r for r in all_records if _matches_status_filter(r, status)]

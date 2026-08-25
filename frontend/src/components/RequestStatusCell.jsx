@@ -1,18 +1,8 @@
 import { useState } from 'react';
 import { RequestStatusBadge } from './RequestStatusBadge.jsx';
+import { formatDateTime as formatDateTimeBase } from '../utils/datetime.js';
 
-function formatDateTime(isoString) {
-  if (!isoString) return '—';
-  return new Date(isoString).toLocaleString('zh-TW', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-    timeZone: 'Asia/Taipei',
-  });
-}
+const formatDateTime = (isoString) => formatDateTimeBase(isoString, { withYear: true });
 
 // 狀態欄位可點擊展開，顯示送出時間、審核者姓名、審核時間、駁回備註（欄位皆已存在於
 // punch_requests/leave_requests/overtime_requests，這裡純粹是前端呈現，不需新增後端邏輯）。

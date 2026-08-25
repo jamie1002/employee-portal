@@ -4,10 +4,26 @@ import { getUsers, getDepartments } from '../../api/users.api.js';
 import { AttendanceTable } from '../../components/AttendanceTable.jsx';
 import { RoleGate } from '../../components/RoleGate.jsx';
 
+// v1.5：狀態篩選比對的是「生效值」（見後端 attendance_effective.py），
+// early_leave／missing_punch_out 是衍生判定，不是 status 欄位本身的列舉值。
+const STATUS_OPTIONS = [
+  { value: '', label: '全部狀態' },
+  { value: 'normal', label: '正常' },
+  { value: 'late', label: '遲到' },
+  { value: 'absent', label: '缺勤' },
+  { value: 'holiday_work', label: '假日出勤' },
+  { value: 'on_leave', label: '請假' },
+  { value: 'early_leave', label: '早退' },
+  { value: 'missing_punch_out', label: '未打下班卡' },
+];
+
 function CompanyAttendanceContent() {
   const [records, setRecords] = useState([]);
   const [userId, setUserId] = useState('');
   const [departmentId, setDepartmentId] = useState('');
+  const [status, setStatus] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [users, setUsers] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -25,6 +41,9 @@ function CompanyAttendanceContent() {
     getCompanyRecords({
       user_id: userId || undefined,
       department_id: departmentId || undefined,
+      status: status || undefined,
+      start_date: startDate || undefined,
+      end_date: endDate || undefined,
     })
       .then((data) => {
         if (!cancelled) setRecords(data.records);
@@ -35,7 +54,7 @@ function CompanyAttendanceContent() {
     return () => {
       cancelled = true;
     };
-  }, [userId, departmentId]);
+  }, [userId, departmentId, status, startDate, endDate]);
 
   return (
     <div className="space-y-4">
@@ -77,6 +96,47 @@ function CompanyAttendanceContent() {
               </option>
             ))}
           </select>
+        </div>
+        <div>
+          <label htmlFor="status" className="mb-1 block text-xs text-text-muted">
+            狀態
+          </label>
+          <select
+            id="status"
+            value={status}
+            onChange={(event) => setStatus(event.target.value)}
+            className="rounded-lg border border-border-subtle bg-surface-900 px-3 py-2 text-sm text-text-primary"
+          >
+            {STATUS_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="startDate" className="mb-1 block text-xs text-text-muted">
+            起始日期
+          </label>
+          <input
+            id="startDate"
+            type="date"
+            value={startDate}
+            onChange={(event) => setStartDate(event.target.value)}
+            className="rounded-lg border border-border-subtle bg-surface-900 px-3 py-2 text-sm text-text-primary"
+          />
+        </div>
+        <div>
+          <label htmlFor="endDate" className="mb-1 block text-xs text-text-muted">
+            結束日期
+          </label>
+          <input
+            id="endDate"
+            type="date"
+            value={endDate}
+            onChange={(event) => setEndDate(event.target.value)}
+            className="rounded-lg border border-border-subtle bg-surface-900 px-3 py-2 text-sm text-text-primary"
+          />
         </div>
       </div>
 

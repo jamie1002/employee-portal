@@ -4,12 +4,26 @@ import { AttendanceTable } from '../components/AttendanceTable.jsx';
 
 const PAGE_SIZE = 10;
 
+// v1.5：狀態篩選比對的是「生效值」（見後端 attendance_effective.py），
+// early_leave／missing_punch_out 是衍生判定，不是 status 欄位本身的列舉值。
+const STATUS_OPTIONS = [
+  { value: '', label: '全部狀態' },
+  { value: 'normal', label: '正常' },
+  { value: 'late', label: '遲到' },
+  { value: 'absent', label: '缺勤' },
+  { value: 'holiday_work', label: '假日出勤' },
+  { value: 'on_leave', label: '請假' },
+  { value: 'early_leave', label: '早退' },
+  { value: 'missing_punch_out', label: '未打下班卡' },
+];
+
 export function AttendancePage() {
   const [records, setRecords] = useState([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  const [status, setStatus] = useState('');
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
@@ -18,6 +32,7 @@ export function AttendancePage() {
     getMyRecords({
       start_date: startDate || undefined,
       end_date: endDate || undefined,
+      status: status || undefined,
       page,
       page_size: PAGE_SIZE,
     })
@@ -32,7 +47,7 @@ export function AttendancePage() {
     return () => {
       cancelled = true;
     };
-  }, [startDate, endDate, page]);
+  }, [startDate, endDate, status, page]);
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
@@ -70,6 +85,26 @@ export function AttendancePage() {
             }}
             className="rounded-lg border border-border-subtle bg-surface-900 px-3 py-2 text-sm text-text-primary"
           />
+        </div>
+        <div>
+          <label htmlFor="status" className="mb-1 block text-xs text-text-muted">
+            狀態
+          </label>
+          <select
+            id="status"
+            value={status}
+            onChange={(event) => {
+              setPage(1);
+              setStatus(event.target.value);
+            }}
+            className="rounded-lg border border-border-subtle bg-surface-900 px-3 py-2 text-sm text-text-primary"
+          >
+            {STATUS_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 

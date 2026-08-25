@@ -40,6 +40,7 @@ async def get_my_records(request: Request, current_user: dict = Depends(get_curr
         current_user["id"],
         start_date=parsed["start_date"],
         end_date=parsed["end_date"],
+        status=parsed["status"],
         page=parsed["page"],
         page_size=parsed["page_size"],
     )
@@ -54,7 +55,10 @@ async def get_my_records(request: Request, current_user: dict = Depends(get_curr
 @router.get("/attendance", status_code=200)
 async def get_all(request: Request, current_user: dict = Depends(require_roles("admin"))):
     parsed = parse_company_attendance_query(dict(request.query_params))
-    records = await attendance_service.get_all(user_id=parsed["user_id"], department_id=parsed["department_id"])
+    records = await attendance_service.get_all(
+        user_id=parsed["user_id"], department_id=parsed["department_id"],
+        start_date=parsed["start_date"], end_date=parsed["end_date"], status=parsed["status"],
+    )
     return {"records": records}
 
 

@@ -1,39 +1,10 @@
 import { Fragment, useEffect, useState } from 'react';
 import { getAttendanceChanges } from '../api/attendanceChanges.api.js';
-
-const STATUS_LABEL = { normal: '正常', late: '遲到', absent: '缺勤', holiday_work: '假日出勤', on_leave: '請假' };
-const STATUS_CLASS = {
-  normal: 'text-accent-400 border-accent-400',
-  late: 'text-status-late border-status-late',
-  absent: 'text-status-danger border-status-danger',
-  holiday_work: 'text-purple-400 border-purple-400',
-  on_leave: 'text-blue-400 border-blue-400',
-};
+import { AttendanceStatusBadges, STATUS_CLASS } from './AttendanceStatusBadges.jsx';
+import { formatTime, formatDateTime, taipeiDateKey } from '../utils/datetime.js';
 
 const REQUEST_STATUS_LABEL = { pending: '待審', approved: '已核准', rejected: '已駁回' };
 const PUNCH_TYPE_LABEL = { in: '補上班卡', out: '補下班卡', both: '補上下班卡' };
-
-function formatTime(isoString) {
-  if (!isoString) return '—';
-  return new Date(isoString).toLocaleTimeString('zh-TW', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-    timeZone: 'Asia/Taipei',
-  });
-}
-
-function formatDateTime(isoString) {
-  if (!isoString) return '—';
-  return new Date(isoString).toLocaleString('zh-TW', {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-    timeZone: 'Asia/Taipei',
-  });
-}
 
 // 依 (user_id, punch_date) 分組：補打卡精確比對日期；請假只要落在 [start_date, end_date] 內即算命中
 // （見批次三 #18：出勤異動顯示，決策 A 的 join 查詢方式，不新增稽核表）。
@@ -69,10 +40,6 @@ function datesBetween(start, end) {
 // 舊版只顯示 start_date ~ end_date 的日期字串（如 2026/08/10 到 2026/08/10 這種
 // 同日卻看不出實際請假時段的無意義呈現），改用 find_changes() 新增回傳的
 // leave_start_time／leave_end_time 原始時間戳直接呈現實際時段。
-function taipeiDateKey(isoString) {
-  return new Date(isoString).toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' });
-}
-
 function formatLeavePeriod(change) {
   const sameDay = taipeiDateKey(change.leave_start_time) === taipeiDateKey(change.leave_end_time);
   const period = sameDay
@@ -177,23 +144,23 @@ export function AttendanceTable({ records, showUser = false, filters }) {
                       <td className="px-4 py-3 text-text-secondary">{record.department_name ?? '—'}</td>
                     )}
                     <td className="px-4 py-3 text-text-primary">{record.punch_date}</td>
-                    <td className="px-4 py-3 text-text-secondary">{formatTime(record.punch_in_time)}</td>
-                    <td className="px-4 py-3 text-text-secondary">{formatTime(record.punch_out_time)}</td>
-                    <td className="px-4 py-3">
-                      <span className="flex flex-wrap gap-1">
-                        <span
-                          className={`rounded-full border px-2 py-0.5 text-xs ${STATUS_CLASS[record.status] ?? ''}`}
-                        >
-                          {STATUS_LABEL[record.status] ?? record.status ?? '—'}
+                    <td className="px-4 py-3 text-text-secondary">
+                      {formatTime(record.effective_punch_in_time)}
+                      {record.is_adjusted && (
+                        <span className="ml-1.5 rounded-full border border-accent-500/60 px-1.5 py-0 text-[10px] text-accent-400">
+                          已異動
                         </span>
-                        {record.is_early_leave && (
-                          <span className="rounded-full border border-status-late px-2 py-0.5 text-xs text-status-late">
-                            早退
-                          </span>
-                        )}
-                      </span>
+                      )}
                     </td>
-                    <td className="px-4 py-3 text-text-primary">{record.work_hours ?? '—'}</td>
+                    <td className="px-4 py-3 text-text-secondary">{formatTime(record.effective_punch_out_time)}</td>
+                    <td className="px-4 py-3">
+                      <AttendanceStatusBadges
+                        status={record.effective_status}
+                        isEarlyLeave={record.effective_is_early_leave}
+                        isMissingPunchOut={record.is_missing_punch_out}
+                      />
+                    </td>
+                    <td className="px-4 py-3 text-text-primary">{record.effective_work_hours ?? '—'}</td>
                   </tr>
                   {relatedChanges && relatedChanges.length > 0 && (
                     <tr className="border-b border-border-subtle last:border-0 bg-surface-800/30">
