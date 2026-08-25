@@ -15,6 +15,11 @@ export async function punchOut() {
   return res.data;
 }
 
+export async function markTodayNote() {
+  const res = await apiClient.post('/attendance/today/note');
+  return res.data;
+}
+
 export async function getMyRecords(params) {
   const res = await apiClient.get('/attendance/me', { params });
   return res.data;

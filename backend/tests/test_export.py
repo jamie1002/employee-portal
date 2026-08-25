@@ -305,6 +305,38 @@ async def test_attendance_raw_export_reflects_actual_punch_regardless_of_approva
     assert effective_row[1] == "normal"
 
 
+async def test_attendance_export_includes_note_column(client, db):
+    """v1.6 批 E：出勤（生效值）與出勤（原始打卡）兩種匯出類型都須包含備註欄位，
+    供人資列印出勤紀錄時查核晚下班的原因。"""
+    from datetime import datetime, timezone
+
+    from app.utils.pg_types import pg_date
+
+    target_date = "2026-07-04"
+    await db.execute("DELETE FROM attendances WHERE user_id = 3 AND punch_date = $1", pg_date(target_date))
+    await db.execute(
+        """INSERT INTO attendances (user_id, punch_date, punch_in_time, punch_out_time, status, work_hours, note)
+           VALUES (3, $1, $2, $3, 'normal', 8, '處理私人事務')""",
+        pg_date(target_date),
+        datetime(2026, 7, 4, 1, 0, tzinfo=timezone.utc),
+        datetime(2026, 7, 4, 11, 0, tzinfo=timezone.utc),
+    )
+
+    token = await _login(client, "admin@demo.com", "Admin123!")
+
+    for kind in ("attendance", "attendance-raw"):
+        res = await client.post(
+            f"/exports/{kind}",
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "filters": {"user_id": 3, "start_date": target_date, "end_date": target_date},
+                "columns": ["punch_date", "note"],
+            },
+        )
+        assert res.status_code == 200, kind
+        assert res.json()["rows"][0][1] == "處理私人事務", kind
+
+
 async def test_attendance_changes_export_includes_reviewer_and_period(client, db):
     token = await _login(client, "admin@demo.com", "Admin123!")
     res = await client.post(

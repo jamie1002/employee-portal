@@ -9,7 +9,7 @@ from app.utils.pg_types import pg_date
 
 ATTENDANCE_COLUMNS = """
   id, user_id, to_char(punch_date, 'YYYY-MM-DD') AS punch_date,
-  punch_in_time, punch_out_time, status, work_hours, is_early_leave, created_at, updated_at
+  punch_in_time, punch_out_time, status, work_hours, is_early_leave, note, created_at, updated_at
 """
 
 
@@ -142,3 +142,16 @@ async def upsert_attendance(
         user_id, punch_date_native, punch_in_time, punch_out_time, status, work_hours, is_early_leave, now,
     )
     return dict(rows[0])
+
+
+async def set_note(user_id: int, punch_date: str, note: str, now) -> dict | None:
+    """寫入當日出勤備註（v1.6，見 attendance.py 的 mark_today_note()）。備註依附在
+    當日的原始出勤列上，尚未打上班卡（沒有出勤列）時回傳 None，呼叫端據此回 400。
+    """
+    rows = await query(
+        f"""UPDATE attendances SET note = $1, updated_at = $2
+            WHERE user_id = $3 AND punch_date = $4
+            RETURNING {ATTENDANCE_COLUMNS}""",
+        note, now, user_id, pg_date(punch_date),
+    )
+    return dict(rows[0]) if rows else None

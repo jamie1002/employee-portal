@@ -42,6 +42,7 @@ const COLUMNS_BY_KIND = {
     ['effective_work_hours', '工時'],
     ['effective_is_early_leave', '早退'],
     ['is_adjusted', '是否異動'],
+    ['note', '備註'],
   ],
   'attendance-raw': [
     ['employee_no', '員工編號'],
@@ -53,6 +54,7 @@ const COLUMNS_BY_KIND = {
     ['status', '狀態（原始）'],
     ['work_hours', '工時（原始）'],
     ['is_early_leave', '早退（原始）'],
+    ['note', '備註'],
   ],
   'attendance-changes': [
     ['employee_no', '員工編號'],

@@ -12,6 +12,10 @@ from app.utils.clock import get_virtual_now
 from app.utils.datetime_utils import get_business_date, to_taipei, zoned_time_to_utc
 
 OVERTIME_REST = timedelta(minutes=30)
+# 晚下班提示的提醒門檻（v1.6）：非計薪規則，純粹是「該不該跳出提醒」的產品決策，
+# 不隨考勤設定變動，因此維持具名常數而非讀 system_settings（跟 OVERTIME_REST 同理）。
+LATE_PUNCH_OUT_MARGIN = timedelta(hours=1)
+NOTE_PERSONAL_BUSINESS = "處理私人事務"
 
 
 def _time_string_to_seconds(time_string) -> int:
@@ -482,7 +486,26 @@ async def punch_out(user_id: int) -> dict:
         **_with_punch_flags(record),
         "is_workday": workday,
         "overtime_eligible_start": overtime_eligible_start,
+        "normal_work_end": normal_end,
+        # v1.6：晚下班提示的門檻改由後端算出，前端不再自己判斷固定的「19 點」
+        # ——那個門檻與正常工時結束時間無關，08:50 上班的人 18:50 下班已加班
+        # 30 分鐘卻不會跳出提示，19:05 下班卻一律跳出，兩者不一致（實測回報）。
+        "late_punch_out_threshold": normal_end + LATE_PUNCH_OUT_MARGIN,
     }
+
+
+async def mark_today_note(user_id: int, note: str = NOTE_PERSONAL_BUSINESS) -> dict:
+    """v1.6：下班打卡後若選擇「算作處理私人事務」，把固定文字寫入當日出勤備註
+    （見 PunchOutConfirmDialog），供人資列印出勤紀錄時查核該員工當天留那麼晚的
+    原因。只接受伺服器端寫死的固定文字，不接受前端傳入內容——目前不開放員工
+    自行填寫（使用者決策），故不需要額外的輸入驗證與清洗。
+    """
+    now = await get_virtual_now()
+    punch_date = get_business_date(now, tz=settings.APP_TIMEZONE)
+    record = await attendance_repository.set_note(user_id, punch_date, note, now)
+    if record is None:
+        raise AppError(400, "今日尚無出勤紀錄，無法標註備註", "NO_ATTENDANCE_TODAY")
+    return record
 
 
 EARLIEST_QUERY_DATE = "2000-01-01"

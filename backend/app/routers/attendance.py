@@ -32,6 +32,14 @@ async def get_today(current_user: dict = Depends(get_current_user)):
     return {"attendance": attendance}
 
 
+# v1.6：晚下班提示彈窗選擇「算作處理私人事務」時呼叫，無請求主體——固定文字由
+# 伺服器端寫死（見 attendance_service.mark_today_note()），不接受前端傳入內容。
+@router.post("/attendance/today/note", status_code=200)
+async def mark_today_note(current_user: dict = Depends(get_current_user)):
+    attendance = await attendance_service.mark_today_note(current_user["id"])
+    return {"attendance": attendance}
+
+
 # 查詢對象一律取自 token，故意不解析 query 中的任何 user_id。
 @router.get("/attendance/me", status_code=200)
 async def get_my_records(request: Request, current_user: dict = Depends(get_current_user)):

@@ -131,6 +131,7 @@ export function AttendanceTable({ records, showUser = false, filters }) {
               <th className="px-4 py-3">下班時間</th>
               <th className="px-4 py-3">狀態</th>
               <th className="px-4 py-3">工時</th>
+              <th className="px-4 py-3">備註</th>
             </tr>
           </thead>
           <tbody>
@@ -161,10 +162,11 @@ export function AttendanceTable({ records, showUser = false, filters }) {
                       />
                     </td>
                     <td className="px-4 py-3 text-text-primary">{record.effective_work_hours ?? '—'}</td>
+                    <td className="px-4 py-3 text-text-secondary">{record.note ?? '—'}</td>
                   </tr>
                   {relatedChanges && relatedChanges.length > 0 && (
                     <tr className="border-b border-border-subtle last:border-0 bg-surface-800/30">
-                      <td colSpan={showUser ? 7 : 5} className="space-y-1 px-4 py-2">
+                      <td colSpan={showUser ? 8 : 6} className="space-y-1 px-4 py-2">
                         {relatedChanges.map((change) => (
                           <ChangeEntry key={`${change.source}-${change.request_id}`} change={change} />
                         ))}

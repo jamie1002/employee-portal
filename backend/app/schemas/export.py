@@ -38,6 +38,7 @@ EXPORT_COLUMNS: dict[str, dict[str, str]] = {
         "effective_work_hours": "工時",
         "effective_is_early_leave": "早退",
         "is_adjusted": "是否異動",
+        "note": "備註",
     },
     "attendance-raw": {
         "employee_no": "員工編號",
@@ -49,6 +50,7 @@ EXPORT_COLUMNS: dict[str, dict[str, str]] = {
         "status": "狀態（原始）",
         "work_hours": "工時（原始）",
         "is_early_leave": "早退（原始）",
+        "note": "備註",
     },
     "attendance-changes": {
         "employee_no": "員工編號",

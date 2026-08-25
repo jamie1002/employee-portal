@@ -1,25 +1,20 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { markTodayNote } from '../api/attendance.api.js';
 import { useAttendance } from '../hooks/useAttendance.js';
 import { TodayStatusCard } from './TodayStatusCard.jsx';
 import { PunchOutConfirmDialog } from './PunchOutConfirmDialog.jsx';
 
-const LATE_PUNCH_OUT_HOUR = 19;
 const MIN_OVERTIME_MS = 30 * 60 * 1000;
 
-// hour12:false 在午夜會回傳 "24" 而非 "0"（見 backend/src/utils/datetime.js 的同款陷阱），
-// 這裡只用來判斷「是否 >= 19 點」，24 一律視為 0 點才正確。傳入的是後端回應的
-// punch_out_time（展示虛擬時鐘的值），不是瀏覽器真實時間——這是 v1.4 需求五.1 的修正：
-// 舊版用 new Date() 讀真實時間判斷是否要跳彈窗，虛擬時鐘撥到 21:00 時瀏覽器真實時間
-// 通常還沒到 19 點，彈窗永遠不會跳出來。
-function taipeiHour(isoString) {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Asia/Taipei',
-    hour: '2-digit',
-    hour12: false,
-  }).formatToParts(new Date(isoString));
-  const raw = parts.find((p) => p.type === 'hour')?.value ?? '0';
-  return raw === '24' ? 0 : Number(raw);
+// v1.6：晚下班門檻不再是前端寫死的「19 點」——那與正常工時結束時間無關，
+// 08:50 上班的人 18:50 下班已加班 30 分鐘卻不會跳出提示，19:05 下班卻一律跳出，
+// 兩者不一致（實測回報）。改用後端下班打卡回應直接帶的 late_punch_out_threshold
+// （＝正常工時結束時間 + 1 小時，見 attendance.py 的 punch_out()），一樣不依賴
+// 瀏覽器真實時間，全部以虛擬時鐘算出的值為準。
+function isLatePunchOut(attendance) {
+  if (!attendance?.late_punch_out_threshold || !attendance?.punch_out_time) return false;
+  return new Date(attendance.punch_out_time).getTime() >= new Date(attendance.late_punch_out_threshold).getTime();
 }
 
 // 加班是否值得顯示「前往申請」選項：後端下班打卡回應已直接帶 overtime_eligible_start
@@ -37,6 +32,7 @@ export function PunchPanel() {
   const navigate = useNavigate();
   const [lateAttendance, setLateAttendance] = useState(null);
   const [holidayNotice, setHolidayNotice] = useState(false);
+  const [isMarkingNote, setIsMarkingNote] = useState(false);
 
   if (isLoading) {
     return <div className="glass-panel rounded-xl p-6 text-text-secondary">載入中...</div>;
@@ -56,7 +52,7 @@ export function PunchPanel() {
     if (attendance.is_workday === false) {
       setHolidayNotice(true);
     }
-    if (taipeiHour(attendance.punch_out_time) >= LATE_PUNCH_OUT_HOUR) {
+    if (isLatePunchOut(attendance)) {
       setLateAttendance(attendance);
     }
   }
@@ -71,6 +67,21 @@ export function PunchPanel() {
       },
     });
     setLateAttendance(null);
+  }
+
+  // v1.6：選擇「算作處理私人事務」時，把固定文字寫入當日出勤備註，供人資列印出勤
+  // 紀錄時查核當天留那麼晚的原因（見 attendance_service.mark_today_note()）。
+  // 標註失敗不影響下班打卡已完成的事實，安靜失敗即可，不阻擋使用者關閉彈窗。
+  async function handleMarkPersonalBusiness() {
+    setIsMarkingNote(true);
+    try {
+      await markTodayNote();
+    } catch {
+      // 忽略：打卡本身已完成，備註只是附加資訊。
+    } finally {
+      setIsMarkingNote(false);
+      setLateAttendance(null);
+    }
   }
 
   return (
@@ -114,7 +125,9 @@ export function PunchPanel() {
 
       {lateAttendance && (
         <PunchOutConfirmDialog
-          onDismiss={() => setLateAttendance(null)}
+          normalWorkEnd={lateAttendance.normal_work_end}
+          onMarkPersonalBusiness={handleMarkPersonalBusiness}
+          isMarkingNote={isMarkingNote}
           onApplyOvertime={handleApplyOvertime}
           canApplyOvertime={hasEnoughOvertime(lateAttendance)}
         />
