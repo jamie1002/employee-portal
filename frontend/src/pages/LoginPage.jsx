@@ -71,9 +71,9 @@ export function LoginPage() {
           <button
             type="button"
             onClick={() => setShowAbout(true)}
-            className="whitespace-nowrap rounded-lg border border-border-subtle px-3 py-1.5 text-xs text-text-secondary hover:border-accent-500 hover:text-text-primary"
+            className="whitespace-nowrap rounded-lg border border-accent-500/60 bg-accent-500/10 px-3 py-1.5 text-xs font-medium text-accent-400 hover:border-accent-500 hover:bg-accent-500/20 hover:text-accent-300"
           >
-            查看專案說明
+            📖 查看專案說明
           </button>
         </div>
 
