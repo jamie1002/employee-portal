@@ -72,7 +72,10 @@ export function DemoClockControl() {
   }
 
   return (
-    <div className="flex items-center gap-2 rounded-lg border border-border-subtle px-3 py-1.5 text-xs">
+    <div className="flex items-center gap-2 rounded-lg border border-accent-500/40 bg-surface-900 px-3 py-1.5 text-xs">
+      <span aria-hidden="true" className="text-base leading-none text-accent-400">
+        🕐
+      </span>
       <span className="text-text-secondary">展示時鐘</span>
       {virtualNowIso && <span className="font-mono text-accent-400">{formatDisplay(virtualNowIso)}</span>}
       <input
@@ -81,13 +84,13 @@ export function DemoClockControl() {
         min={MIN_LOCAL}
         max={MAX_LOCAL}
         onChange={(e) => setDraft(e.target.value)}
-        className="rounded border border-border-subtle bg-surface-950 px-1.5 py-0.5 text-text-primary"
+        className="[color-scheme:dark] rounded border border-border-strong bg-surface-950 px-1.5 py-0.5 text-text-primary"
       />
       <button
         type="button"
         disabled={isSaving}
         onClick={handleApply}
-        className="rounded border border-accent-500 px-2 py-0.5 text-accent-400 hover:bg-surface-800 disabled:opacity-50"
+        className="rounded bg-accent-500 px-3 py-1 font-medium text-surface-950 hover:bg-accent-600 disabled:opacity-50"
       >
         {isSaving ? '設定中...' : '套用'}
       </button>

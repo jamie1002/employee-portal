@@ -115,7 +115,8 @@ async def find_changes(user_ids: list[int], start_date: str, end_date: str) -> l
                pr.status, pr.created_at AS submitted_at, pr.reviewed_at, pr.review_note,
                reviewer.name AS reviewer_name,
                pr.type AS punch_type, pr.requested_in_time, pr.requested_out_time,
-               NULL::text AS leave_type, NULL::numeric AS hours, pr.reason
+               NULL::text AS leave_type, NULL::numeric AS hours, pr.reason,
+               NULL::timestamptz AS leave_start_time, NULL::timestamptz AS leave_end_time
         FROM punch_requests pr
         LEFT JOIN users reviewer ON reviewer.id = pr.reviewer_id
         WHERE pr.user_id = ANY($1::int[]) AND pr.target_date >= $2 AND pr.target_date <= $3
@@ -128,7 +129,8 @@ async def find_changes(user_ids: list[int], start_date: str, end_date: str) -> l
                lr.status, lr.created_at AS submitted_at, lr.reviewed_at, lr.review_note,
                reviewer.name AS reviewer_name,
                NULL::text AS punch_type, NULL::timestamptz AS requested_in_time, NULL::timestamptz AS requested_out_time,
-               lr.leave_type, lr.hours, lr.reason
+               lr.leave_type, lr.hours, lr.reason,
+               lr.start_time AS leave_start_time, lr.end_time AS leave_end_time
         FROM leave_requests lr
         LEFT JOIN users reviewer ON reviewer.id = lr.reviewer_id
         WHERE lr.user_id = ANY($1::int[])

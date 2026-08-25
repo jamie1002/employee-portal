@@ -64,13 +64,30 @@ function datesBetween(start, end) {
   return dates;
 }
 
+// 同一 Taipei 當地日期內的請假，時間區間顯示為「09:00 - 12:00（共 3 小時）」；
+// 跨日則顯示為「08/10 09:00 ~ 08/12 18:00（共 24 小時）」——v1.4 需求三.3：
+// 舊版只顯示 start_date ~ end_date 的日期字串（如 2026/08/10 到 2026/08/10 這種
+// 同日卻看不出實際請假時段的無意義呈現），改用 find_changes() 新增回傳的
+// leave_start_time／leave_end_time 原始時間戳直接呈現實際時段。
+function taipeiDateKey(isoString) {
+  return new Date(isoString).toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' });
+}
+
+function formatLeavePeriod(change) {
+  const sameDay = taipeiDateKey(change.leave_start_time) === taipeiDateKey(change.leave_end_time);
+  const period = sameDay
+    ? `${formatTime(change.leave_start_time)} - ${formatTime(change.leave_end_time)}`
+    : `${formatDateTime(change.leave_start_time)} ~ ${formatDateTime(change.leave_end_time)}`;
+  return `${period}（共 ${change.hours} 小時）`;
+}
+
 function ChangeEntry({ change }) {
   const detail =
     change.source === 'punch_request'
       ? `${PUNCH_TYPE_LABEL[change.punch_type] ?? change.punch_type}${
           change.requested_in_time ? `　上班：${formatDateTime(change.requested_in_time)}` : ''
         }${change.requested_out_time ? `　下班：${formatDateTime(change.requested_out_time)}` : ''}`
-      : `${change.leave_type}　${change.hours} 小時（${change.start_date} ~ ${change.end_date}）`;
+      : `${change.leave_type}　${formatLeavePeriod(change)}`;
 
   return (
     <div className="rounded-lg border border-border-subtle bg-surface-900/50 p-2 text-xs text-text-secondary">
@@ -163,10 +180,17 @@ export function AttendanceTable({ records, showUser = false, filters }) {
                     <td className="px-4 py-3 text-text-secondary">{formatTime(record.punch_in_time)}</td>
                     <td className="px-4 py-3 text-text-secondary">{formatTime(record.punch_out_time)}</td>
                     <td className="px-4 py-3">
-                      <span
-                        className={`rounded-full border px-2 py-0.5 text-xs ${STATUS_CLASS[record.status] ?? ''}`}
-                      >
-                        {STATUS_LABEL[record.status] ?? record.status ?? '—'}
+                      <span className="flex flex-wrap gap-1">
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-xs ${STATUS_CLASS[record.status] ?? ''}`}
+                        >
+                          {STATUS_LABEL[record.status] ?? record.status ?? '—'}
+                        </span>
+                        {record.is_early_leave && (
+                          <span className="rounded-full border border-status-late px-2 py-0.5 text-xs text-status-late">
+                            早退
+                          </span>
+                        )}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-text-primary">{record.work_hours ?? '—'}</td>
