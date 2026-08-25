@@ -45,12 +45,21 @@ async def _get_test_pool() -> asyncpg.Pool:
 
 
 async def _ensure_migrated() -> None:
+    """每個獨立的 pytest process 都會呼叫這裡一次（見 `_migrated` 為 process 內旗標）。
+    v1.4 時期曾兩度因為「測試庫殘留前一個 process 寫入的資料、schema 卻沒重置」
+    卡死或整批報錯（見 002 收窄 attendances_status_check、004 才放寬回 'on_leave' 的
+    先後順序問題）。修法是這裡自己重建 schema，不再依賴人工於每次執行前手動重置
+    （v1.5 批 0）：DROP 之前重新呼叫一次 `_assert_is_test_database()`，因為這是把整個
+    schema 砍掉的操作，防線要貼著危險動作寫，不能只靠模組載入時那一次檢查。
+    """
     global _migrated
     if _migrated:
         return
+    _assert_is_test_database(TEST_DATABASE_URL)
     pool = await _get_test_pool()
     files = sorted(p for p in _MIGRATIONS_DIR.iterdir() if p.suffix == ".sql")
     async with pool.acquire() as conn:
+        await conn.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
         for file in files:
             await conn.execute(file.read_text(encoding="utf-8"))
     _migrated = True

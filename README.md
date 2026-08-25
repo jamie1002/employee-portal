@@ -377,46 +377,40 @@ npm test
   展示資料重置按鈕等關鍵互動元件。
 - **E2E 測試**涵蓋登入流程、補打卡申請、場地借用與 `SPEC.md` §9.2 定義的驗收情境（見 `e2e/`）。
 
-### 已知問題：獨立重跑 pytest 可能卡住或整批報錯（務必先重置 schema）
+### 已修正：獨立重跑 pytest 曾經卡住或整批報錯（v1.5 批 0）
 
-**症狀**：`pytest` 以獨立 process 執行（例如只想重跑某幾個測試檔快速驗證修好的 bug）時，
+**歷史症狀**：`pytest` 以獨立 process 執行（例如只想重跑某幾個測試檔快速驗證修好的 bug）時，
 輸出可能出現一長串 `E`（幾乎每個用到 `client` fixture 的測試都報錯），或整個 process
-卡住不動——所有連線池連線都停在 idle／`ClientRead`，好幾分鐘都沒有新的查詢送出，
-不像是資料庫真的在忙（`pg_stat_activity` 查不到任何 active 或被鎖住的查詢）。
+卡住不動——所有連線池連線都停在 idle／`ClientRead`，好幾分鐘都沒有新的查詢送出。
 
 **根因**：`backend/tests/helpers/db.py` 的 `_ensure_migrated()` 用**process-local**的
 `_migrated` 旗標判斷是否需要重跑 migration；每次啟動全新的 `pytest` process，這個旗標
 都是 `False`，於是會把 `db/migrations/*.sql` 全部重新執行一次。但 `002_hr_expansion.sql`
 會先把 `attendances_status_check` 收窄成 `('normal','late','absent','holiday_work')`，
 之後 `004_leave_attendance_status.sql` 才放寬加入 `'on_leave'`——如果測試資料庫裡已經
-有**前一次** pytest process 留下的 `status='on_leave'` 資料列（seed／回填資料本就會產生
-這類列），這次重新執行 002 的 `ALTER TABLE ... ADD CONSTRAINT` 會直接違反既有資料，
-拋出 `CheckViolationError`。這個例外發生在幾乎每個測試共用的 `client` fixture 裡，
-所以會連續報錯一長串，且不同執行環境下有時會進一步卡住而非乾淨地整組失敗收場。
+有**前一次** pytest process 留下的 `status='on_leave'` 資料列，重新執行 002 會直接違反
+既有資料，拋出 `CheckViolationError`，且發生在幾乎每個測試共用的 `client` fixture 裡。
 
-這是 migration 執行器本身**不具冪等性**的既有限制（沒有 `schema_migrations` 之類的
-版本追蹤表可判斷「這支 migration 是否已經套用過」），不是單一批次改動造成的迴歸，
-**修這個限制本身已排入獨立的技術債項目，不在本檔案的修訂範圍內**。
+**v1.4 當時的應對只是行程規範**（每次執行前手動下指令清空 schema），這個做法本身
+就是問題——正確性繫於「有沒有人記得在每一次呼叫前執行一個額外步驟」，包括最容易
+被跳過的「只是快速重跑一個檔案確認一下」情境。v1.5 批 0 已把它改成結構性修正：
 
-**預防規則（務必嚴格遵守，不得因為「只是快速確認一下」而跳過）**：
-在**每一次**啟動全新的 `pytest` process 之前，只要測試資料庫可能已經被前一次 pytest
-process 動過（幾乎所有情況都算），一律先手動清空 schema：
+**現行做法**：`_ensure_migrated()` 自己在套用 migration 之前執行
+`DROP SCHEMA public CASCADE; CREATE SCHEMA public;`（`backend/tests/helpers/db.py`），
+執行前重新呼叫一次既有的 `_assert_is_test_database()` 防線（確認資料庫名以 `_test`
+結尾）——這是把整個 schema 砍掉的操作，防線要貼著危險動作寫，不能只靠模組載入時
+那一次檢查。每個 pytest process 現在都保證從空 schema 開始，002/004 的收窄／放寬
+順序衝突在測試路徑上不會再發生。**跑測試不再需要任何手動前置步驟**，直接
+`python -m pytest -q` 即可，連續在兩個獨立 process 執行同一組測試也已驗證皆會通過。
 
-```bash
-python -c "
-import asyncio, asyncpg
-async def main():
-    conn = await asyncpg.connect('postgresql://postgres:postgres@localhost:5433/employee_portal_test')
-    await conn.execute('DROP SCHEMA public CASCADE; CREATE SCHEMA public;')
-    await conn.close()
-asyncio.run(main())
-"
-```
+底層的 migration 執行器**仍然不具冪等性追蹤**（沒有 `schema_migrations` 版本表，
+每次都是全部重跑）——這件事本身沒變，只是測試路徑不再受它影響。`db/migrations/`
+下的每一支 `.sql` 仍然必須自行保證可重複執行（`ADD COLUMN IF NOT EXISTS`、
+`DROP CONSTRAINT IF EXISTS`、`ON CONFLICT DO NOTHING` 等既有慣例），對開發／正式庫
+的 `python -m app.db_scripts.migrate` 仍然一體適用。
 
-（連線字串請依實際 `.env` 的 `TEST_DATABASE_URL` 調整。）只重跑單一測試檔案、只想
-「順手確認一個小修改」時同樣要做這一步——這正是最容易被跳過、也最容易觸發此問題的
-情境。單一完整測試套件（一次 `pytest` 呼叫內部從頭跑到尾）不受影響，只有「先跑過一次、
-process 結束後、再另外啟動一次 pytest」這種跨 process 的情境才會踩到。
+另外新增 `pytest-timeout`（`backend/pytest.ini` 的 `timeout = 120`）：任何測試若因為
+其他未知原因卡住，會在 2 分鐘內以帶 traceback 的逾時失敗收場，不會再無限等待。
 
 ## 雲端部署
 
