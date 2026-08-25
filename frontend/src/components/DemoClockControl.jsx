@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { getDemoClock, setDemoClock } from '../api/demoClock.api.js';
+import { setDemoClock } from '../api/demoClock.api.js';
+import { useVirtualClock } from '../hooks/useVirtualClock.js';
 
 const TAIPEI_OFFSET_MS = 8 * 60 * 60 * 1000; // 台灣全年無日光節約時間，固定 UTC+8。
 const MIN_LOCAL = '2026-08-24T00:00';
@@ -26,29 +27,25 @@ function formatDisplay(isoString) {
 /**
  * 展示用虛擬時鐘控制元件（批次三 #19）：任何已登入角色皆可調整，僅限展示視窗
  * 2026-08-24～08-31，超出範圍的值後端會自動 clamp，不會回傳錯誤。
+ *
+ * v1.6：顯示值改接 useVirtualClock()，每秒隨真實時間走動——舊版只在掛載時
+ * fetch 一次就凍結，展示時鐘顯示的時間會逐漸落後於伺服器實際使用的虛擬時間
+ * （實測回報：登入時顯示 09:08，停留數分鐘後打卡卻記錄成 09:12）。
  */
 export function DemoClockControl() {
-  const [virtualNowIso, setVirtualNowIso] = useState(null);
+  const virtualNow = useVirtualClock();
   const [draft, setDraft] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState(null);
-  const isMountedRef = useRef(true);
+  // 輸入框的草稿值只在第一次取得虛擬時鐘時帶入預設值，之後不隨每秒的走動覆寫
+  // ——否則使用者正要調整時間時，草稿會被每秒的新值打斷。
+  const draftInitializedRef = useRef(false);
 
   useEffect(() => {
-    isMountedRef.current = true;
-    getDemoClock()
-      .then(({ virtual_now }) => {
-        if (!isMountedRef.current) return;
-        setVirtualNowIso(virtual_now);
-        setDraft(utcIsoToTaipeiLocalInput(virtual_now));
-      })
-      .catch(() => {
-        if (isMountedRef.current) setError('無法讀取展示時鐘');
-      });
-    return () => {
-      isMountedRef.current = false;
-    };
-  }, []);
+    if (!virtualNow || draftInitializedRef.current) return;
+    draftInitializedRef.current = true;
+    setDraft(utcIsoToTaipeiLocalInput(virtualNow.toISOString()));
+  }, [virtualNow]);
 
   async function handleApply() {
     if (!draft) return;
@@ -67,7 +64,7 @@ export function DemoClockControl() {
     }
   }
 
-  if (virtualNowIso === null && !error) {
+  if (virtualNow === null && !error) {
     return null;
   }
 
@@ -77,7 +74,7 @@ export function DemoClockControl() {
         🕐
       </span>
       <span className="text-text-secondary">展示時鐘</span>
-      {virtualNowIso && <span className="font-mono text-accent-400">{formatDisplay(virtualNowIso)}</span>}
+      {virtualNow && <span className="font-mono text-accent-400">{formatDisplay(virtualNow.toISOString())}</span>}
       <input
         type="datetime-local"
         value={draft}

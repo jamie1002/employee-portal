@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getMyRecords } from '../api/attendance.api.js';
 import { getMyPunchRequests, getMyLeaveRequests, getMyOvertimeRequests } from '../api/requests.api.js';
-import { useVirtualNow } from '../hooks/useVirtualNow.js';
+import { useVirtualClock } from '../hooks/useVirtualClock.js';
 import { AttendanceStatusBadges } from './AttendanceStatusBadges.jsx';
 import { formatTime, formatDateTime } from '../utils/datetime.js';
 
@@ -93,16 +93,20 @@ function buildPendingItems(punchRequests, leaveRequests, overtimeRequests) {
 }
 
 export function MonthlyAttendanceSummary() {
-  const virtualNow = useVirtualNow();
+  const virtualNow = useVirtualClock();
   const [records, setRecords] = useState(null);
   const [punchRequests, setPunchRequests] = useState([]);
   const [leaveRequests, setLeaveRequests] = useState([]);
   const [overtimeRequests, setOvertimeRequests] = useState([]);
 
+  // v1.6：useVirtualClock 每秒推算一次新的 Date 物件，若直接把 virtualNow 當
+  // effect 依賴，會變成每秒重新打 4 支 API。實際上這裡只在意「本月範圍」，
+  // 改成只依賴算出來的日期字串，一天最多變動一次（月份切換那一刻）。
+  const { startDate, endDate } = virtualNow ? currentMonthRange(virtualNow) : { startDate: null, endDate: null };
+
   useEffect(() => {
-    if (!virtualNow) return;
+    if (!startDate || !endDate) return;
     let cancelled = false;
-    const { startDate, endDate } = currentMonthRange(virtualNow);
     Promise.all([
       getMyRecords({ start_date: startDate, end_date: endDate, page: 1, page_size: 100 }),
       getMyPunchRequests(),
@@ -118,7 +122,7 @@ export function MonthlyAttendanceSummary() {
     return () => {
       cancelled = true;
     };
-  }, [virtualNow]);
+  }, [startDate, endDate]);
 
   if (!records) {
     return <div className="glass-panel rounded-xl p-6 text-text-secondary">載入中...</div>;
