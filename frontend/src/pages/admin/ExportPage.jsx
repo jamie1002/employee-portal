@@ -6,11 +6,20 @@ import { getDepartments, getUsers } from '../../api/users.api.js';
 
 // 與後端 app/schemas/export.py 的 EXPORT_COLUMNS 一致：欄位鍵與中文表頭固定對應，
 // 展示用途不另建「查詢可選欄位」的專屬 API，維護時兩邊一起改即可。
+//
+// v1.5 批 E：出勤匯出拆成三個獨立類型，取代 v1.4 的單一 attendance + raw 勾選框：
+// attendance（生效出勤，實際算薪水的版本）／attendance-raw（原始打卡事實）／
+// attendance-changes（申請異動紀錄）。
 const KIND_OPTIONS = [
   { value: 'employees', label: '員工資訊' },
-  { value: 'attendance', label: '出勤紀錄' },
+  { value: 'attendance', label: '出勤紀錄（生效）' },
+  { value: 'attendance-raw', label: '出勤紀錄（原始打卡）' },
+  { value: 'attendance-changes', label: '出勤異動紀錄' },
   { value: 'room-bookings', label: '場地借用' },
 ];
+
+// 三種出勤相關類型都受 manager 部門範圍限制、都支援員工下拉篩選。
+const ATTENDANCE_LIKE_KINDS = ['attendance', 'attendance-raw', 'attendance-changes'];
 
 const COLUMNS_BY_KIND = {
   employees: [
@@ -27,10 +36,36 @@ const COLUMNS_BY_KIND = {
     ['user_name', '姓名'],
     ['department_name', '部門'],
     ['punch_date', '日期'],
-    ['punch_in_time', '上班時間'],
-    ['punch_out_time', '下班時間'],
+    ['effective_punch_in_time', '上班時間'],
+    ['effective_punch_out_time', '下班時間'],
+    ['effective_status', '狀態'],
+    ['effective_work_hours', '工時'],
+    ['effective_is_early_leave', '早退'],
+    ['is_adjusted', '是否異動'],
+  ],
+  'attendance-raw': [
+    ['employee_no', '員工編號'],
+    ['user_name', '姓名'],
+    ['department_name', '部門'],
+    ['punch_date', '日期'],
+    ['punch_in_time', '上班時間（原始）'],
+    ['punch_out_time', '下班時間（原始）'],
+    ['status', '狀態（原始）'],
+    ['work_hours', '工時（原始）'],
+    ['is_early_leave', '早退（原始）'],
+  ],
+  'attendance-changes': [
+    ['employee_no', '員工編號'],
+    ['user_name', '姓名'],
+    ['department_name', '部門'],
+    ['request_type', '申請類型'],
+    ['submitted_at', '送出時間'],
+    ['period', '目標日期／時段'],
+    ['detail', '申請內容'],
     ['status', '狀態'],
-    ['work_hours', '工時'],
+    ['reviewer_name', '審核者'],
+    ['reviewed_at', '審核時間'],
+    ['review_note', '審核備註'],
   ],
   'room-bookings': [
     ['room_name', '場地'],
@@ -42,6 +77,23 @@ const COLUMNS_BY_KIND = {
     ['status', '狀態'],
   ],
 };
+
+// downloadExportXlsx() 用 responseType: 'blob'（見 api/export.api.js），失敗時
+// axios 把 err.response.data 也包成 Blob——即使伺服器回的是 JSON 錯誤內容，
+// 直接讀 err.response.data.error.message 永遠是 undefined。這裡把 Blob 讀成
+// 文字後再解析，下載路徑的錯誤訊息才會跟預覽路徑一樣正確顯示（v1.5 修正）。
+async function extractErrorMessage(err, fallback) {
+  const data = err.response?.data;
+  if (data instanceof Blob) {
+    try {
+      const parsed = JSON.parse(await data.text());
+      return parsed?.error?.message || fallback;
+    } catch {
+      return fallback;
+    }
+  }
+  return data?.error?.message || fallback;
+}
 
 function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
@@ -83,7 +135,7 @@ function ExportPageContent() {
   // GET /users 對任何已登入角色開放（見 §4.7 員工資訊為全公司通訊錄用途）；
   // manager 的下拉選項在渲染時再限縮為同部門成員，不需要另外呼叫受限的 API。
   useEffect(() => {
-    if (kind !== 'attendance' || users.length > 0) return;
+    if (!ATTENDANCE_LIKE_KINDS.includes(kind) || users.length > 0) return;
     getUsers().then((data) => setUsers(data.users));
   }, [kind, users.length]);
 
@@ -106,7 +158,7 @@ function ExportPageContent() {
       if (startDate) filters.start_date = startDate;
       if (endDate) filters.end_date = endDate;
     }
-    if (kind === 'attendance') {
+    if (ATTENDANCE_LIKE_KINDS.includes(kind)) {
       if (userId) filters.user_id = Number(userId);
     }
     return filters;
@@ -138,7 +190,7 @@ function ExportPageContent() {
       const blob = await downloadExportXlsx(kind, buildFilters(), selectedColumns);
       downloadBlob(blob, `${kind}.xlsx`);
     } catch (err) {
-      setError(err.response?.data?.error?.message || '下載失敗，請稍後再試');
+      setError(await extractErrorMessage(err, '下載失敗，請稍後再試'));
     } finally {
       setIsDownloading(false);
     }
@@ -191,9 +243,9 @@ function ExportPageContent() {
             </p>
           )}
 
-          {kind === 'attendance' && (
+          {ATTENDANCE_LIKE_KINDS.includes(kind) && (
             <label className="flex flex-col gap-1 text-xs text-text-muted">
-              員工（留空＝{isManager ? '所屬部門全部' : '全公司'}）
+              員工
               <select
                 value={userId}
                 onChange={(e) => setUserId(e.target.value)}

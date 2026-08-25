@@ -192,6 +192,35 @@ async def resolve_range(user_ids: list[int], start_date: str, end_date: str) -> 
     return results
 
 
+async def resolve_raw_range(user_ids: list[int], start_date: str, end_date: str) -> list[dict]:
+    """回傳純原始出勤列（不合併任何已核准申請），附上使用者中繼資料，
+    供批 E「匯出原始出勤資料」使用——這裡刻意不呼叫 resolve_row()，因為
+    「原始」的定義就是完全不受任何申請單影響，混進生效值判定反而是自相矛盾。
+    """
+    if not user_ids:
+        return []
+
+    raw_rows = await attendance_repository.find_by_users_in_range(user_ids, start_date, end_date)
+    users = await user_repository.find_by_ids(user_ids)
+    users_by_id = {u["id"]: u for u in users}
+
+    results = []
+    for row in raw_rows:
+        user = users_by_id.get(row["user_id"])
+        if user is None:
+            continue
+        results.append({
+            **row,
+            "employee_no": user.get("employee_no"),
+            "user_name": user.get("name"),
+            "department_id": user.get("department_id"),
+            "department_name": user.get("department_name"),
+        })
+
+    results.sort(key=lambda r: (r["punch_date"], r.get("user_name") or ""), reverse=True)
+    return results
+
+
 async def resolve_one(user_id: int, punch_date: str) -> dict | None:
     """解析單一使用者、單一日期的生效出勤（供 get_today() 等單日查詢使用）。
     找不到任何原始列、也沒有任何已核准申請涵蓋當天時，回傳 None——

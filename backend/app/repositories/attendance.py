@@ -48,10 +48,14 @@ async def find_changes(user_ids: list[int], start_date: str, end_date: str) -> l
     (user_id, 日期) 分組呈現「原始出勤狀態 + 相關申請單時間軸」。決策：不新增稽核表，
     因為目前沒有繞過申請單直接覆蓋 attendances 的路徑，每筆異動都能從這兩張申請表
     完整回推（見 Phase 0 偵查、README 技術決策）。
+
+    v1.5：加入申請人的 employee_no／user_name／department_name，供批 E 的
+    attendance-changes 匯出類型使用（原本只給前端「顯示異動」用，不需要這些欄位）。
     """
     rows = await query(
         f"""
         SELECT 'punch_request' AS source, pr.id AS request_id, pr.user_id,
+               applicant.employee_no, applicant.name AS user_name, d.name AS department_name,
                to_char(pr.target_date, 'YYYY-MM-DD') AS start_date,
                to_char(pr.target_date, 'YYYY-MM-DD') AS end_date,
                pr.status, pr.created_at AS submitted_at, pr.reviewed_at, pr.review_note,
@@ -60,12 +64,15 @@ async def find_changes(user_ids: list[int], start_date: str, end_date: str) -> l
                NULL::text AS leave_type, NULL::numeric AS hours, pr.reason,
                NULL::timestamptz AS leave_start_time, NULL::timestamptz AS leave_end_time
         FROM punch_requests pr
+        JOIN users applicant ON applicant.id = pr.user_id
+        LEFT JOIN departments d ON d.id = applicant.department_id
         LEFT JOIN users reviewer ON reviewer.id = pr.reviewer_id
         WHERE pr.user_id = ANY($1::int[]) AND pr.target_date >= $2 AND pr.target_date <= $3
 
         UNION ALL
 
         SELECT 'leave_request' AS source, lr.id AS request_id, lr.user_id,
+               applicant.employee_no, applicant.name AS user_name, d.name AS department_name,
                to_char((lr.start_time AT TIME ZONE 'Asia/Taipei')::date, 'YYYY-MM-DD') AS start_date,
                to_char((lr.end_time AT TIME ZONE 'Asia/Taipei')::date, 'YYYY-MM-DD') AS end_date,
                lr.status, lr.created_at AS submitted_at, lr.reviewed_at, lr.review_note,
@@ -74,6 +81,8 @@ async def find_changes(user_ids: list[int], start_date: str, end_date: str) -> l
                lr.leave_type, lr.hours, lr.reason,
                lr.start_time AS leave_start_time, lr.end_time AS leave_end_time
         FROM leave_requests lr
+        JOIN users applicant ON applicant.id = lr.user_id
+        LEFT JOIN departments d ON d.id = applicant.department_id
         LEFT JOIN users reviewer ON reviewer.id = lr.reviewer_id
         WHERE lr.user_id = ANY($1::int[])
           AND (lr.start_time AT TIME ZONE 'Asia/Taipei')::date <= $3

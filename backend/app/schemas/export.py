@@ -1,7 +1,20 @@
-"""批次三 #21：匯出模組（employees／attendance／room-bookings）。"""
+"""批次三 #21 / v1.5 批 E：匯出模組
+（employees／attendance／attendance-raw／attendance-changes／room-bookings）。
+
+v1.5 起出勤匯出拆成三個獨立類型，取代 v1.4 的單一 attendance + raw 勾選框：
+- attendance：生效出勤（已核准補打卡／請假調整後的結果，即實際算薪水的版本）。
+- attendance-raw：原始打卡事實（不受任何申請單影響）。
+- attendance-changes：申請異動紀錄（補打卡／請假申請單本身的時間軸）。
+三者各自獨立查詢、獨立欄位，不再用一個 `raw` 布林參數切換同一份資料的顯示方式
+（那樣「狀態」「工時」欄位在原始模式下沒有原始版本可還原，語意含混）。
+"""
 from app.schemas.common import parse_optional_date_str, validation_error
 
-EXPORT_KINDS = ("employees", "attendance", "room-bookings")
+EXPORT_KINDS = ("employees", "attendance", "attendance-raw", "attendance-changes", "room-bookings")
+
+# 三種出勤相關匯出類型都支援 user_id 篩選、都受 manager 部門範圍限制
+# （見 services/export.py 的 _scope_filters()）。
+ATTENDANCE_LIKE_KINDS = ("attendance", "attendance-raw", "attendance-changes")
 
 # 每種匯出類型可選欄位（key → 中文表頭），順序即為匯出時的欄位順序。
 EXPORT_COLUMNS: dict[str, dict[str, str]] = {
@@ -19,10 +32,36 @@ EXPORT_COLUMNS: dict[str, dict[str, str]] = {
         "user_name": "姓名",
         "department_name": "部門",
         "punch_date": "日期",
-        "punch_in_time": "上班時間",
-        "punch_out_time": "下班時間",
+        "effective_punch_in_time": "上班時間",
+        "effective_punch_out_time": "下班時間",
+        "effective_status": "狀態",
+        "effective_work_hours": "工時",
+        "effective_is_early_leave": "早退",
+        "is_adjusted": "是否異動",
+    },
+    "attendance-raw": {
+        "employee_no": "員工編號",
+        "user_name": "姓名",
+        "department_name": "部門",
+        "punch_date": "日期",
+        "punch_in_time": "上班時間（原始）",
+        "punch_out_time": "下班時間（原始）",
+        "status": "狀態（原始）",
+        "work_hours": "工時（原始）",
+        "is_early_leave": "早退（原始）",
+    },
+    "attendance-changes": {
+        "employee_no": "員工編號",
+        "user_name": "姓名",
+        "department_name": "部門",
+        "request_type": "申請類型",
+        "submitted_at": "送出時間",
+        "period": "目標日期／時段",
+        "detail": "申請內容",
         "status": "狀態",
-        "work_hours": "工時",
+        "reviewer_name": "審核者",
+        "reviewed_at": "審核時間",
+        "review_note": "審核備註",
     },
     "room-bookings": {
         "room_name": "場地",
@@ -79,7 +118,7 @@ def parse_export_request(kind: str, data: dict) -> dict:
         "start_date": parse_optional_date_str(filters_raw, "start_date"),
         "end_date": parse_optional_date_str(filters_raw, "end_date"),
     }
-    if kind == "attendance":
+    if kind in ATTENDANCE_LIKE_KINDS:
         filters["user_id"] = _parse_nullable_positive_int(filters_raw, "user_id", "user_id 格式不正確")
     if kind == "room-bookings":
         filters["room_id"] = _parse_nullable_positive_int(filters_raw, "room_id", "room_id 格式不正確")
