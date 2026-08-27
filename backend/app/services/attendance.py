@@ -1,4 +1,5 @@
 """≒ Node 版 services/attendance.service.js。"""
+import asyncio
 from datetime import datetime, timedelta
 
 from app.config.settings import settings
@@ -519,8 +520,12 @@ async def get_today(user_id: int) -> dict:
 
     now = await get_virtual_now()
     punch_date = get_business_date(now, tz=settings.APP_TIMEZONE)
-    resolved = await attendance_effective.resolve_one(user_id, punch_date)
-    workday = await is_workday(punch_date)
+    # v1.6 效能優化：is_workday(punch_date) 只需要 punch_date，跟 resolve_one() 互不
+    # 依賴，依序 await 會白白多等一趟資料庫往返；併發送出，兩邊的答案不變。
+    resolved, workday = await asyncio.gather(
+        attendance_effective.resolve_one(user_id, punch_date),
+        is_workday(punch_date),
+    )
 
     if not resolved:
         return {
