@@ -36,7 +36,14 @@ function lastBusinessDayBefore(date) {
   return d;
 }
 
-const targetDate = formatDate(lastBusinessDayBefore(new Date()));
+// 這是一套展示系統，「今天」由虛擬時鐘決定（見 db/seed/001_seed.sql 的固定錨點
+// DATE '2026-08-24'，db:reset 後一律回到這個起點），不是這台機器的真實日期——用
+// new Date() 算出來的「最近工作日」只要跟真實日期一起往前走，遲早會超過虛擬時鐘
+// 卡死的 2026-08-24，被後端判定為未來日期而遭拒（實測：2026-08-28 執行時算出
+// 2026-08-27，虛擬時鐘卻停在 2026-08-24，補打卡直接被拒絕「不得為未來日期」）。
+// 改成以這個固定錨點為基準往前推，測試結果就跟執行當下的真實日期完全無關。
+const DEMO_CLOCK_TODAY = new Date(2026, 7, 24);
+const targetDate = formatDate(lastBusinessDayBefore(DEMO_CLOCK_TODAY));
 
 async function loginAs(page, email) {
   await page.goto('/login');
