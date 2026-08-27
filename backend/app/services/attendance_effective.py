@@ -5,6 +5,7 @@
 所有出勤讀取路徑（個人紀錄、全公司紀錄、今日狀態、匯出）都必須經過這裡，
 不得各自重算一套生效值邏輯。
 """
+import asyncio
 from collections import defaultdict
 from datetime import date, timedelta
 
@@ -138,19 +139,42 @@ async def resolve_range(user_ids: list[int], start_date: str, end_date: str) -> 
     if not user_ids:
         return []
 
-    work_settings = await settings_repository.get_settings()
     tz = app_settings.APP_TIMEZONE
-    today = get_business_date(await get_virtual_now(), tz=tz)
+
+    # v1.6 效能優化：以下 9 個查詢彼此互不依賴（都只需要一開始就有的 user_ids／
+    # start_date／end_date／tz），原本依序 await 在資料庫延遲較高的部署環境下
+    # （如前後端跨區）會疊加成 9 倍延遲；改用 asyncio.gather() 併發送出，
+    # 總耗時趨近於其中最慢的一個查詢，而非全部加總。純屬效能調整，回傳資料
+    # 與後續判定邏輯完全不變。
+    (
+        work_settings,
+        virtual_now,
+        raw_rows,
+        users,
+        approved_punches,
+        leave_rows,
+        holiday_dates_list,
+        all_punch_requests,
+        all_leave_rows,
+    ) = await asyncio.gather(
+        settings_repository.get_settings(),
+        get_virtual_now(),
+        attendance_repository.find_by_users_in_range(user_ids, start_date, end_date),
+        user_repository.find_by_ids(user_ids),
+        punch_request_repository.find_approved_in_range(user_ids, start_date, end_date),
+        leave_request_repository.find_approved_intervals_in_range(user_ids, start_date, end_date, tz),
+        holiday_repository.find_dates_in_range(start_date, end_date),
+        punch_request_repository.find_target_dates_in_range(user_ids, start_date, end_date),
+        leave_request_repository.find_any_status_intervals_in_range(user_ids, start_date, end_date, tz),
+    )
+
+    today = get_business_date(virtual_now, tz=tz)
     full_day_threshold = daily_work_hours(work_settings)
 
-    raw_rows = await attendance_repository.find_by_users_in_range(user_ids, start_date, end_date)
-    users = await user_repository.find_by_ids(user_ids)
     users_by_id = {u["id"]: u for u in users}
 
-    approved_punches = await punch_request_repository.find_approved_in_range(user_ids, start_date, end_date)
     punch_by_key = {(p["user_id"], p["target_date"]): p for p in approved_punches}
 
-    leave_rows = await leave_request_repository.find_approved_intervals_in_range(user_ids, start_date, end_date, tz)
     intervals_by_user: dict[int, list[tuple]] = defaultdict(list)
     for lr in leave_rows:
         intervals_by_user[lr["user_id"]].append((lr["start_time"], lr["end_time"]))
@@ -162,7 +186,7 @@ async def resolve_range(user_ids: list[int], start_date: str, end_date: str) -> 
             if start_date <= d <= end_date:
                 leave_hours_by_key[(lr["user_id"], d)] += hours
 
-    holiday_dates = set(await holiday_repository.find_dates_in_range(start_date, end_date))
+    holiday_dates = set(holiday_dates_list)
 
     def _is_workday(d: str) -> bool:
         return not is_weekend(d) and d not in holiday_dates
@@ -172,11 +196,9 @@ async def resolve_range(user_ids: list[int], start_date: str, end_date: str) -> 
     # v1.6：不論狀態的補打卡／請假申請目標日期，供標記 has_changes 使用
     # （對照上面 punch_by_key／intervals_by_user 只收已核准，這裡刻意收全部狀態）。
     change_dates_by_user: dict[int, set[str]] = defaultdict(set)
-    all_punch_requests = await punch_request_repository.find_target_dates_in_range(user_ids, start_date, end_date)
     for p in all_punch_requests:
         change_dates_by_user[p["user_id"]].add(p["target_date"])
 
-    all_leave_rows = await leave_request_repository.find_any_status_intervals_in_range(user_ids, start_date, end_date, tz)
     for lr in all_leave_rows:
         lr_start = to_taipei(lr["start_time"], tz)
         lr_end = to_taipei(lr["end_time"], tz)
